@@ -698,15 +698,12 @@ impl SettingsView {
     fn check_updates(&mut self, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
-            let checked = backend.check_updates().await;
+            let Err(error) = backend.check_updates().await else {
+                return;
+            };
             this.update(cx, |this, cx| {
-                match checked {
-                    Ok(status) => this.update = Some(status),
-                    Err(error) => {
-                        this.update_refusal =
-                            Some(format!("Could not check for updates: {}", error.message).into());
-                    }
-                }
+                this.update_refusal =
+                    Some(format!("Could not check for updates: {}", error.message).into());
                 cx.notify();
             })
             .ok();

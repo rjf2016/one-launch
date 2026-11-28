@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -21,6 +22,7 @@ use ol_platform_api::update_http::{UpdateAsk, UpdateRequest};
 use ol_platform_api::{CancelToken, Clock};
 use ol_platform_fake::update_http::{FakeAnswer, Part, ScriptedUpdates, in_parts};
 use ol_platform_fake::{FakeClock, InstallerAsked, RecordingInstaller};
+use ol_sim::SeedAccount;
 use ol_sim::updates::{INSTALLER, INSTALLER_NAME, UpdateStory, release_key, respond};
 use ol_testkit::{Scratch, oracle};
 use ol_vault::FakeVault;
@@ -170,13 +172,14 @@ impl Rig {
     }
 
     fn pending_files(&self) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(self.pending())
-            .map(|entries| {
-                entries
-                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let pending = self.pending();
+        let mut names: Vec<String> = match fs::read_dir(&pending) {
+            Ok(entries) => entries
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => panic!("{}: {error}", pending.display()),
+        };
         names.sort();
         names
     }
@@ -559,8 +562,39 @@ struct Switch {
     release: Mutex<Receiver<()>>,
 }
 
-#[test]
-fn an_install_waits_for_the_switch_that_runs() {
+// A Steam switch on fake launchers that, once started, waits on its own thread until the test lets it go.
+struct HeldSwitch {
+    running: Receiver<()>,
+    release: Sender<()>,
+    finished: Receiver<LaunchJob>,
+    account: Arc<Mutex<Option<SeedAccount>>>,
+}
+
+impl HeldSwitch {
+    // Returns once the switch waits.
+    fn start(&self, rig: &Rig) {
+        let seeded = lock(&self.account).take().unwrap();
+        let account = block_on(rig.backend.create_account(ol_api::accounts::NewAccount {
+            launcher: seeded.launcher,
+            display_name: seeded.display_name.clone(),
+            login: seeded.login.clone(),
+            launcher_uid: seeded.launcher_uid.clone(),
+            password: None,
+            tags: Vec::new(),
+            notes: String::new(),
+        }))
+        .unwrap();
+        block_on(rig.backend.start_launch(StartLaunch {
+            account_id: account.id,
+            game_id: None,
+            confirm_close: true,
+        }))
+        .unwrap();
+        self.running.recv_timeout(WAIT).unwrap();
+    }
+}
+
+fn with_a_held_switch(name: &str) -> (Rig, HeldSwitch) {
     let (started, running) = channel();
     let (release, released) = channel();
     let (finished_tx, finished) = channel::<LaunchJob>();
@@ -570,77 +604,67 @@ fn an_install_waits_for_the_switch_that_runs() {
     });
     let account_login = Arc::new(Mutex::new(None));
     let login = Arc::clone(&account_login);
-    let rig = Rig::starting(
-        "api-updates-busy",
-        story(UpdateStory::Ready),
-        move |data_dir, logger| {
-            let launchers_dir = data_dir.parent().unwrap().join("launchers");
-            ol_sim::lay_down(
-                &oracle("fixtures/dev-only/fake-launchers/all-four"),
-                &oracle("fixtures/launchers"),
-                &launchers_dir,
-            )
-            .unwrap();
-            let fake = ol_sim::materialize(
-                &launchers_dir,
-                &data_dir,
-                datetime!(2026-11-06 16:46:23 UTC),
-            )
-            .unwrap();
-            let mut launchers = Launchers::on(fake.platform.clone(), Arc::new(FakeVault));
-            launchers.steam_timing = SteamTiming::with(&fake.steam_timing);
-            launchers
-                .steam_default_dir
-                .clone_from(&fake.steam_default_dir);
-            let seeded = fake
-                .seed
-                .accounts
-                .iter()
-                .find(|account| account.launcher == LauncherId::Steam)
-                .unwrap()
-                .clone();
-            *lock(&login) = Some(seeded);
-            let finished_tx = Mutex::new(finished_tx);
-            let observer = Arc::clone(&held);
-            Backend::logging_to(logger.log()).start_with(
-                data_dir,
-                VERSION,
-                launchers,
-                Some(Arc::new(move |job: &LaunchJob| {
-                    if thread::current().name() == Some("switch") {
-                        let first = lock(&observer.started).take();
-                        if let Some(first) = first {
-                            first.send(()).unwrap();
-                            lock(&observer.release).recv().unwrap();
-                        }
+    let rig = Rig::starting(name, story(UpdateStory::Ready), move |data_dir, logger| {
+        let launchers_dir = data_dir.parent().unwrap().join("launchers");
+        ol_sim::lay_down(
+            &oracle("fixtures/dev-only/fake-launchers/all-four"),
+            &oracle("fixtures/launchers"),
+            &launchers_dir,
+        )
+        .unwrap();
+        let fake = ol_sim::materialize(
+            &launchers_dir,
+            &data_dir,
+            datetime!(2026-11-06 16:46:23 UTC),
+        )
+        .unwrap();
+        let mut launchers = Launchers::on(fake.platform.clone(), Arc::new(FakeVault));
+        launchers.steam_timing = SteamTiming::with(&fake.steam_timing);
+        launchers
+            .steam_default_dir
+            .clone_from(&fake.steam_default_dir);
+        let seeded = fake
+            .seed
+            .accounts
+            .iter()
+            .find(|account| account.launcher == LauncherId::Steam)
+            .unwrap()
+            .clone();
+        *lock(&login) = Some(seeded);
+        let finished_tx = Mutex::new(finished_tx);
+        let observer = Arc::clone(&held);
+        Backend::logging_to(logger.log()).start_with(
+            data_dir,
+            VERSION,
+            launchers,
+            Some(Arc::new(move |job: &LaunchJob| {
+                if thread::current().name() == Some("switch") {
+                    let first = lock(&observer.started).take();
+                    if let Some(first) = first {
+                        first.send(()).unwrap();
+                        lock(&observer.release).recv().unwrap();
                     }
-                    if job.state != JobState::Running {
-                        let _ = lock(&finished_tx).send(job.clone());
-                    }
-                })),
-            )
-        },
-    )
-    .handed_in()
-    .ready();
-    let seeded = lock(&account_login).take().unwrap();
-    let account = block_on(rig.backend.create_account(ol_api::accounts::NewAccount {
-        launcher: seeded.launcher,
-        display_name: seeded.display_name.clone(),
-        login: seeded.login.clone(),
-        launcher_uid: seeded.launcher_uid.clone(),
-        password: None,
-        tags: Vec::new(),
-        notes: String::new(),
-    }))
-    .unwrap();
-    block_on(rig.backend.start_launch(StartLaunch {
-        account_id: account.id,
-        game_id: None,
-        confirm_close: true,
-    }))
-    .unwrap();
-    running.recv_timeout(WAIT).unwrap();
+                }
+                if job.state != JobState::Running {
+                    let _ = lock(&finished_tx).send(job.clone());
+                }
+            })),
+        )
+    });
+    let switch = HeldSwitch {
+        running,
+        release,
+        finished,
+        account: account_login,
+    };
+    (rig, switch)
+}
+
+#[test]
+fn an_install_waits_for_the_switch_that_runs() {
+    let (rig, switch) = with_a_held_switch("api-updates-busy");
+    let rig = rig.handed_in().ready();
+    switch.start(&rig);
 
     assert_eq!(
         refusal(block_on(rig.backend.install_update())),
@@ -653,8 +677,8 @@ fn an_install_waits_for_the_switch_that_runs() {
         rig.log_text()
             .contains("ipc updates:install refused {\"code\":\"BUSY\"")
     );
-    release.send(()).unwrap();
-    let job = finished.recv_timeout(WAIT).unwrap();
+    switch.release.send(()).unwrap();
+    let job = switch.finished.recv_timeout(WAIT).unwrap();
     assert_ne!(job.state, JobState::Running);
 
     block_on(rig.backend.install_update()).unwrap();
@@ -664,6 +688,103 @@ fn an_install_waits_for_the_switch_that_runs() {
         rig.starts(),
         installed_quietly(&rig, &["--updated", "/S", "--force-run"])
     );
+}
+
+#[test]
+fn two_shut_downs_at_once_both_return_after_the_switch_and_the_database_have_ended() {
+    let (rig, switch) = with_a_held_switch("api-updates-two-quits");
+    let rig = rig.handed_in().ready();
+    switch.start(&rig);
+    let released = Arc::new(AtomicBool::new(false));
+    let quits: Vec<_> = (0..2)
+        .map(|_| {
+            let (backend, released) = (rig.backend.clone(), Arc::clone(&released));
+            thread::spawn(move || {
+                backend.shut_down();
+                backend.install_at_quit(0);
+                released.load(Ordering::SeqCst)
+            })
+        })
+        .collect();
+    thread::sleep(Duration::from_millis(300));
+    released.store(true, Ordering::SeqCst);
+    switch.release.send(()).unwrap();
+    for quit in quits {
+        assert!(
+            quit.join().unwrap(),
+            "a shut down returned while the switch still ran"
+        );
+    }
+    assert_eq!(rig.starts(), installed_quietly(&rig, &["--updated", "/S"]));
+}
+
+#[test]
+fn a_kit_handed_in_after_the_shut_down_began_is_not_fitted() {
+    let (rig, switch) = with_a_held_switch("api-updates-kit-at-quit");
+    switch.start(&rig);
+    let quitting = rig.backend.clone();
+    let quit = thread::spawn(move || quitting.shut_down());
+    wait_for("the shut down began", || {
+        rig.log_text().contains("stopping the running switch")
+    });
+    rig.backend.use_updates(rig.kit(Ok(())));
+    assert_eq!(
+        rig.status(),
+        UpdateStatus::Unavailable(UpdateUnavailable::Development)
+    );
+    assert_eq!(rig.timers.count(), 0);
+    switch.release.send(()).unwrap();
+    quit.join().unwrap();
+    assert!(rig.http.asked().is_empty());
+    let log = rig.log_text();
+    assert!(
+        log.contains(
+            "[main:updates] an updater kit handed in after the shut down began was ignored"
+        ),
+        "{log}"
+    );
+}
+
+#[test]
+fn automatic_updates_are_off_when_their_setting_cannot_be_read() {
+    let rig = Rig::starting(
+        "api-updates-unreadable",
+        story(UpdateStory::Ready),
+        |data_dir, logger| {
+            let not_a_folder = data_dir.with_file_name("not-a-folder");
+            fs::write(&not_a_folder, "").unwrap();
+            Backend::logging_to(logger.log()).start(not_a_folder, VERSION)
+        },
+    )
+    .handed_in();
+    assert_eq!(rig.status(), UpdateStatus::Idle);
+    assert_eq!(rig.timers.count(), 0);
+    let log = rig.log_text();
+    assert!(
+        log.contains(
+            "[main:updates] the Automatic updates setting could not be read; automatic updates are off for this run"
+        ),
+        "{log}"
+    );
+    rig.backend.shut_down();
+}
+
+#[test]
+fn a_seeded_automatic_updates_setting_reaches_the_updater_fitted_before_it() {
+    let rig = Rig::new("api-updates-seeded-auto", story(UpdateStory::UpToDate)).handed_in();
+    assert_eq!(rig.timers.live(), [FIRST_CHECK]);
+    let seed = |value: &str| {
+        block_on(
+            rig.backend
+                .seed_setting(SettingKey::UpdatesAuto, value.to_owned()),
+        )
+        .unwrap();
+    };
+    seed("false");
+    assert_eq!(rig.timers.live(), Vec::<Duration>::new());
+    seed("1");
+    assert_eq!(rig.timers.live(), [FIRST_CHECK]);
+    rig.backend.shut_down();
 }
 
 #[test]
