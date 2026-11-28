@@ -125,8 +125,8 @@ $OL = [pscustomobject]@{
     StoredInstaller  = Join-Path $updaterDir 'installer.exe'
     StartMenuLink    = Join-Path ([Environment]::GetFolderPath('Programs')) 'One Launch.lnk'
     DesktopLink      = Join-Path ([Environment]::GetFolderPath('Desktop')) 'One Launch.lnk'
-    # Empty until the first runs show the Rust install folder; then the exact list of its relative paths.
-    ExactInstallSet  = @()
+    # What the first runs on GitHub showed in the Rust install folder; anything more or less there fails.
+    ExactInstallSet  = @('OneLaunch.exe', 'THIRD-PARTY-NOTICES.txt', 'Uninstall OneLaunch.exe')
 }
 
 function Write-Pass {
@@ -560,7 +560,7 @@ function Assert-RustFolder {
         $expected = @($OL.ExactInstallSet | Sort-Object)
         $extra = @($files | Where-Object { $expected -notcontains $_ })
         $missing = @($expected | Where-Object { $files -notcontains $_ })
-        Assert-True 'I4.1' 'the install folder holds exactly the expected files' ($extra.Count -eq 0 -and $missing.Count -eq 0) "extra: $($extra -join ', '); missing: $($missing -join ', ')"
+        Assert-True 'I4.1' "the install folder holds exactly $($expected -join ', ')" ($extra.Count -eq 0 -and $missing.Count -eq 0) "extra: $($extra -join ', '); missing: $($missing -join ', ')"
     } else {
         Write-Note "the install folder holds: $($files -join ', ')"
     }
