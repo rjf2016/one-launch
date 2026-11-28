@@ -176,6 +176,7 @@ impl Updates {
             self.schedule(FIRST_CHECK, &mut effects);
             return effects;
         }
+        self.rearm = false;
         self.disarm(&mut effects);
         if let Some(Run::Downloading {
             origin: Origin::Background,
@@ -287,8 +288,12 @@ impl Updates {
         if self.stopped {
             return effects;
         }
-        let verified = match self.run.take() {
-            Some(Run::Downloading { verified, .. }) => verified,
+        let (verified, cancelled) = match self.run.take() {
+            Some(Run::Downloading {
+                verified,
+                cancelled,
+                ..
+            }) => (verified, cancelled),
             other => {
                 self.run = other;
                 return effects;
@@ -302,6 +307,8 @@ impl Updates {
                 json!({ "version": version }),
             ),
             Ok(Fetched::Cancelled) => self.status = UpdateStatus::Idle,
+            // The file stays in pending, where the next download takes it again once its size and hash are checked.
+            Ok(Fetched::Ready { .. }) if cancelled => self.status = UpdateStatus::Idle,
             // The download already refuses other bytes; this is the second lock.
             Ok(Fetched::Ready { sha512, .. }) if sha512 != verified.file.sha512 => self.fail(
                 UpdateStep::Verify,

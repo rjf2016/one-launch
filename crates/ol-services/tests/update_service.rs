@@ -605,6 +605,75 @@ mod what_it_downloads {
     }
 
     #[test]
+    fn a_ready_answer_of_a_cancelled_download_ends_as_idle_and_leaves_nothing_waiting() {
+        let mut rig = setup(Options::default());
+        rig.answer = Box::new(signed);
+        rig.start();
+        rig.advance(FIRST_CHECK);
+        rig.set_auto(false);
+        assert!(rig.downloads[0].cancelled);
+        rig.queue.clear();
+        rig.resolve_ready();
+        assert_eq!(rig.updates.status(), UpdateStatus::Idle);
+        assert!(
+            !rig.lines()
+                .iter()
+                .any(|line| line.message == "update ready")
+        );
+        assert!(rig.updates.request_install().is_err());
+        rig.set_auto(true);
+        rig.install_at_quit(0);
+        assert!(rig.installer.asked().is_empty());
+        assert_eq!(rig.due, Some(rig.now + FIRST_CHECK));
+
+        let mut manual = setup(Options::default());
+        manual.answer = Box::new(signed);
+        manual.check();
+        manual.settle();
+        manual.set_auto(false);
+        manual.resolve_ready();
+        assert_eq!(
+            manual.updates.status(),
+            UpdateStatus::Ready {
+                version: VERSION.to_owned()
+            }
+        );
+        assert!(manual.updates.request_install().is_ok());
+    }
+
+    #[test]
+    fn automatic_updates_off_and_on_during_a_background_download_keep_the_15_s_check() {
+        let mut rig = setup(Options::default());
+        rig.answer = Box::new(signed);
+        rig.start();
+        rig.advance(FIRST_CHECK);
+        assert_eq!(rig.downloads.len(), 1);
+        rig.set_auto(false);
+        rig.set_auto(true);
+        let first = Some(rig.now + FIRST_CHECK);
+        assert_eq!(rig.due, first);
+        rig.settle();
+        assert_eq!(rig.updates.status(), UpdateStatus::Idle);
+        assert_eq!(rig.due, first);
+        rig.advance(FIRST_CHECK);
+        assert_eq!(rig.checks, 2);
+    }
+
+    #[test]
+    fn a_timer_that_fires_during_a_download_arms_six_hours_when_it_ends() {
+        let mut rig = setup(Options::default());
+        rig.answer = Box::new(signed);
+        rig.start();
+        rig.check();
+        rig.settle();
+        assert_eq!(rig.downloads.len(), 1);
+        rig.due = None;
+        assert!(rig.updates.timer_fired().is_empty());
+        rig.resolve(Err(UpdateFailure::Status(503)));
+        assert_eq!(rig.due, Some(rig.now + CHECK_EVERY));
+    }
+
+    #[test]
     fn reports_failures_as_warnings_in_plain_words_never_as_errors() {
         let mut rig = setup(Options::default());
         rig.answer = Box::new(|| Err(UpdateFailure::Unreachable));
