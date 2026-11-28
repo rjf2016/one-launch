@@ -64,6 +64,8 @@ pub enum ScenarioError {
     Json(&'static str, serde_json::Error),
     #[error("scenario.json: {0}")]
     Shape(String),
+    #[error("knobs.json: {0}")]
+    KnobsShape(String),
 }
 
 // An account a scenario puts into a fresh data folder. No Debug: it can hold a password, a made-up one.
@@ -209,7 +211,8 @@ fn strings(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn update_story(fields: &Map<String, Value>) -> Result<Option<UpdateStory>, ScenarioError> {
+fn update_story(scenario: &Value, overrides: &Value) -> Result<Option<UpdateStory>, ScenarioError> {
+    let fields = merged(scenario, overrides, &["knobs", "updates"]);
     match fields.get("story") {
         None | Some(Value::Null) => Ok(None),
         Some(name) => name
@@ -218,10 +221,15 @@ fn update_story(fields: &Map<String, Value>) -> Result<Option<UpdateStory>, Scen
             .map(Some)
             .ok_or_else(|| {
                 let names: Vec<&str> = UpdateStory::ALL.map(UpdateStory::name).to_vec();
-                shape(format!(
+                let message = format!(
                     "knobs.updates.story is {name}, and the stories are {}",
                     names.join(", ")
-                ))
+                );
+                if overrides.pointer("/knobs/updates/story").is_some() {
+                    ScenarioError::KnobsShape(message)
+                } else {
+                    shape(message)
+                }
             }),
     }
 }
@@ -518,7 +526,7 @@ fn materialize_on(
         Value::Null
     };
 
-    let update_story = update_story(&merged(&scenario, &overrides, &["knobs", "updates"]))?;
+    let update_story = update_story(&scenario, &overrides)?;
 
     let root = text_path(dir)?;
     let steam_dir = join(&[&root, "steam"]);
@@ -992,5 +1000,31 @@ mod tests {
                 assert!(refused.contains(name), "{refused}");
             }
         }
+    }
+
+    #[test]
+    fn an_update_story_it_does_not_know_is_refused_under_the_name_of_the_file_that_gave_it() {
+        let (scratch, dir) = battlenet_scenario("sim-story-blamed", &Value::Null);
+        let at = datetime!(2026-11-06 16:46:23 UTC);
+        let refused = |dir: &Path| {
+            materialize(dir, &scratch.join("data"), at)
+                .err()
+                .expect("an unknown story is refused")
+                .to_string()
+        };
+        let knobs = serde_json::json!({ "knobs": { "updates": { "story": "Ready" } } });
+        write_knobs(&dir, &knobs).unwrap();
+        let from_knobs = refused(&dir);
+        assert!(from_knobs.starts_with("knobs.json: "), "{from_knobs}");
+
+        let mut scenario = read_json(&dir.join(SCENARIO_FILE), SCENARIO_FILE).unwrap();
+        scenario["knobs"]["updates"] = serde_json::json!({ "story": "Ready" });
+        fs::write(dir.join(SCENARIO_FILE), scenario.to_string()).unwrap();
+        write_knobs(&dir, &serde_json::json!({ "knobs": { "updates": {} } })).unwrap();
+        let from_scenario = refused(&dir);
+        assert!(
+            from_scenario.starts_with("scenario.json: "),
+            "{from_scenario}"
+        );
     }
 }
