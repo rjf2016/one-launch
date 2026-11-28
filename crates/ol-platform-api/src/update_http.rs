@@ -132,12 +132,15 @@ impl UpdateUrl {
     }
 
     fn on(ask: UpdateAsk, host: String, path: &str, query: Option<&str>) -> Option<Self> {
+        if !plain(path) || !query.is_none_or(plain) {
+            return None;
+        }
         let mut whole = without_dot_segments(path);
         if let Some(query) = query {
             whole.push('?');
             whole.push_str(query);
         }
-        plain(&whole).then_some(Self {
+        Some(Self {
             ask,
             host,
             path: whole,
@@ -307,7 +310,9 @@ pub fn copy_body(
         if cancel.is_cancelled() {
             return Ok(BodyEnd::Cancelled(written));
         }
-        let amount = read(&mut buffer)?;
+        let room = request.limit.saturating_sub(written).saturating_add(1);
+        let room = usize::try_from(room).map_or(PART, |room| room.min(PART));
+        let amount = read(&mut buffer[..room])?;
         if amount == 0 {
             return Ok(BodyEnd::Complete(written));
         }
@@ -660,6 +665,38 @@ mod tests {
     }
 
     #[test]
+    fn a_path_is_checked_as_written_before_its_dot_segments_go() {
+        for from in [latest(), manifest(), installer()] {
+            for location in [
+                "/a b/../asset.exe",
+                "/a\\b/../asset.exe",
+                "/a\tb/../asset.exe",
+                "/a\u{e9}/../asset.exe",
+                "a b/../asset.exe",
+                "/old/../asset.exe?a b",
+                "https://github.com/a b/../asset.exe",
+                "https://github.com/a\\b/../asset.exe",
+            ] {
+                assert!(lands(&from, location).is_none(), "{location:?}");
+            }
+            for (location, landing) in [
+                ("/old/../asset.exe", "https://github.com/asset.exe"),
+                ("/a/./b/../c?x=../y", "https://github.com/a/c?x=../y"),
+                (
+                    "https://github.com/old/../asset.exe",
+                    "https://github.com/asset.exe",
+                ),
+            ] {
+                assert_eq!(
+                    lands(&from, location).as_deref(),
+                    Some(landing),
+                    "{location}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_latest_release_is_never_redirected_off_github() {
         let from = latest();
         for (location, landing) in [
@@ -816,6 +853,82 @@ mod tests {
         assert_eq!(
             (into.as_slice(), steps, left),
             (b"12345".as_slice(), vec![5], 1)
+        );
+    }
+
+    fn asked_of_reader(
+        limit: u64,
+        body: usize,
+    ) -> (Result<BodyEnd, DownloadError>, usize, Vec<usize>) {
+        let mut request = installer();
+        request.limit = limit;
+        let source: Vec<u8> = (0..body).map(|at| at as u8).collect();
+        let mut at = 0;
+        let mut asked = Vec::new();
+        let mut into = Vec::new();
+        let end = copy_body(
+            &request,
+            None,
+            &mut |buffer| {
+                asked.push(buffer.len());
+                let amount = buffer.len().min(source.len() - at);
+                buffer[..amount].copy_from_slice(&source[at..at + amount]);
+                at += amount;
+                Ok(amount)
+            },
+            &mut into,
+            &mut |_| {},
+            &CancelToken::new(),
+        );
+        assert_eq!(into, source[..into.len()]);
+        (end, into.len(), asked)
+    }
+
+    #[test]
+    fn a_read_is_given_no_more_than_what_is_left_of_the_limit_and_one_byte() {
+        assert_eq!(
+            asked_of_reader(8, 8),
+            (Ok(BodyEnd::Complete(8)), 8, vec![9, 1])
+        );
+        assert_eq!(
+            asked_of_reader(8, 9),
+            (Ok(BodyEnd::TooLarge(TooLarge::Read)), 0, vec![9])
+        );
+        assert_eq!(
+            asked_of_reader(8, 100_000),
+            (Ok(BodyEnd::TooLarge(TooLarge::Read)), 0, vec![9])
+        );
+        assert_eq!(
+            asked_of_reader(0, 0),
+            (Ok(BodyEnd::Complete(0)), 0, vec![1])
+        );
+        assert_eq!(
+            asked_of_reader(0, 1),
+            (Ok(BodyEnd::TooLarge(TooLarge::Read)), 0, vec![1])
+        );
+        assert_eq!(
+            asked_of_reader(100_000, 100_000),
+            (
+                Ok(BodyEnd::Complete(100_000)),
+                100_000,
+                vec![PART, 100_000 - PART + 1, 1]
+            )
+        );
+        assert_eq!(
+            asked_of_reader(100_000, 100_001),
+            (
+                Ok(BodyEnd::TooLarge(TooLarge::Read)),
+                PART,
+                vec![PART, 100_000 - PART + 1]
+            )
+        );
+        assert_eq!(
+            asked_of_reader(u64::MAX, 70_000),
+            (
+                Ok(BodyEnd::Complete(70_000)),
+                70_000,
+                vec![PART, PART, PART]
+            )
         );
     }
 

@@ -939,12 +939,7 @@ impl Backend {
             data_dir: self.data_dir.clone(),
             log_dir: Folder::Logs.path(&self.data_dir),
             db_path: ol_store::database_path(&self.data_dir),
-            build: self
-                .autostart
-                .get()
-                .map_or_else(install::build_label, |fitted| {
-                    install::build_label_of(fitted.copy)
-                }),
+            build: install::build_label(),
         }
     }
 

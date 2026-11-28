@@ -2,11 +2,12 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use ol_model::LauncherId;
 use ol_platform_fake::{FakeClock, OpLog, ScratchFiles};
 use ol_services::backup::{BackupFile, BackupService, SnapshotRequest};
-use ol_services::data_folder::{Kept, keep_for_rollback, rollback_dir};
+use ol_services::data_folder::{Kept, keep_for_rollback, keep_for_rollback_waiting, rollback_dir};
 use ol_services::doctor::{VaultState, examine};
 use ol_store::{Store, database_backups_dir, database_path};
 use ol_testkit::{Scratch, oracle, snapshot};
@@ -234,4 +235,92 @@ fn the_snapshots_their_pruning_the_copies_of_the_database_and_the_doctor_do_not_
         2
     );
     assert!(snapshot(&rollback_dir(scratch.path())) == kept);
+}
+
+#[test]
+fn a_leftover_partial_copy_is_replaced_by_a_whole_one() {
+    let scratch = electron_folder();
+    let backups = scratch.join("backups");
+    let partial = backups.join("takeover.partial");
+    fs::create_dir_all(&partial).unwrap();
+    let database = fs::read(database_path(scratch.path())).unwrap();
+    fs::write(
+        partial.join("onelaunch.db"),
+        &database[..database.len() / 2],
+    )
+    .unwrap();
+
+    assert_eq!(keep_for_rollback(scratch.path()).unwrap(), Kept::Now(2));
+    let kept = rollback_dir(scratch.path());
+    assert_eq!(names(&kept), ["Local State", "onelaunch.db"]);
+    assert!(fs::read(kept.join("onelaunch.db")).unwrap() == database);
+    assert!(fs::read(kept.join("Local State")).unwrap() == LOCAL_STATE);
+    assert!(fs::symlink_metadata(&partial).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_link_in_the_place_of_the_partial_copy_is_refused_and_not_followed() {
+    let scratch = electron_folder();
+    let away = scratch.join("away");
+    fs::create_dir_all(&away).unwrap();
+    fs::write(away.join("onelaunch.db"), b"not to be touched").unwrap();
+    junction(&scratch.join("backups").join("takeover.partial"), &away);
+
+    assert!(keep_for_rollback_waiting(scratch.path(), |_| {}).is_err());
+    assert!(fs::symlink_metadata(rollback_dir(scratch.path())).is_err());
+    assert_eq!(names(&away), ["onelaunch.db"]);
+    assert!(fs::read(away.join("onelaunch.db")).unwrap() == b"not to be touched");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_source_busy_for_the_first_try_only_is_copied_on_the_next() {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let scratch = electron_folder();
+    let mut held = Some(
+        OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(local_state_path(scratch.path()))
+            .unwrap(),
+    );
+    let mut waits = Vec::new();
+    let kept = keep_for_rollback_waiting(scratch.path(), |wait| {
+        assert!(fs::symlink_metadata(rollback_dir(scratch.path())).is_err());
+        assert!(fs::symlink_metadata(scratch.join("backups").join("takeover.partial")).is_err());
+        waits.push(wait);
+        held = None;
+    });
+    assert_eq!(kept.unwrap(), Kept::Now(2));
+    assert_eq!(waits, [Duration::from_millis(150)]);
+    assert_eq!(
+        names(&rollback_dir(scratch.path())),
+        ["Local State", "onelaunch.db"]
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_source_busy_for_all_three_tries_leaves_nothing() {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let scratch = electron_folder();
+    let held = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(local_state_path(scratch.path()))
+        .unwrap();
+    let mut waits = Vec::new();
+    assert!(keep_for_rollback_waiting(scratch.path(), |wait| waits.push(wait)).is_err());
+    assert_eq!(waits, [Duration::from_millis(150); 2]);
+    assert!(fs::symlink_metadata(rollback_dir(scratch.path())).is_err());
+    assert_eq!(
+        names(&scratch.join("backups")),
+        names(&oracle("fixtures/data-folder/backups"))
+    );
+    drop(held);
 }
