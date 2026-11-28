@@ -74,7 +74,13 @@ fn a_folder_that_is_not_there_yet_gets_its_folders_and_a_database() {
 
     assert_eq!(
         files(&data_dir),
-        ["artwork/", "backups/", "logs/", "onelaunch.db"],
+        [
+            "artwork/",
+            "backups/",
+            "backups/takeover/",
+            "logs/",
+            "onelaunch.db"
+        ],
         "closing folds the journal back into the one file"
     );
     let opened = Store::open_read_only(&database_path(&data_dir)).unwrap();

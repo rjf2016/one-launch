@@ -223,6 +223,8 @@ fn a_reset_on_the_stand_in_vault_removes_only_what_it_cannot_open() {
         (with_password, before.sessions, before.secrets.len()),
         (3, 3, 3)
     );
+    // What the first start keeps for a rollback is made here, so the snapshot of backups holds it.
+    ol_services::data_folder::keep_for_rollback(&data_dir).unwrap();
     let backups = snapshot(&data_dir.join("backups"));
     let chromium = snapshot(&data_dir.join("chromium"));
 

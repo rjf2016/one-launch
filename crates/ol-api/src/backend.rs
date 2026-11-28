@@ -23,7 +23,7 @@ use ol_services::artwork::{
 };
 use ol_services::capture::{self, Captured};
 use ol_services::clipboard::{self, ClipboardService, CopyError, CopyField, CopyResult, Timer};
-use ol_services::data_folder::{self, Folder, OpenError};
+use ol_services::data_folder::{self, Folder, Kept, OpenError};
 use ol_services::install::{
     self, AutostartError, AutostartStatus, UpdateStatus, UpdateUnavailable,
 };
@@ -655,6 +655,7 @@ impl BackendStart {
         protector: Box<dyn DataProtector + Send>,
         on_job: Option<JobObserver>,
     ) -> Result<Backend, KeyError> {
+        keep_for_rollback(&data_dir, &self.log);
         let opened = match OsCryptVault::open_or_create(&data_dir, &*protector) {
             Err(error)
                 if !matches!(
@@ -698,6 +699,21 @@ impl BackendStart {
             on_job,
             self.log,
         )
+    }
+}
+
+// Before the database or the vault key is opened, so what is kept is what the Electron app left.
+fn keep_for_rollback(data_dir: &Path, log: &Log) {
+    match data_folder::keep_for_rollback(data_dir) {
+        Ok(Kept::Now(files)) if files > 0 => log.info(
+            "the earlier copy's files were kept for a rollback",
+            json!({ "files": files }),
+        ),
+        Ok(_) => {}
+        Err(_) => log.warn(
+            "the earlier copy's files could not be kept for a rollback",
+            (),
+        ),
     }
 }
 
@@ -1696,6 +1712,7 @@ impl Serving {
                 "launchers": self.launchers.is_some(),
             }),
         );
+        keep_for_rollback(&self.data_dir, &log);
         let opened = data_folder::open(&self.data_dir, version)
             .map(|(store, migrated)| {
                 if !migrated.applied.is_empty() {
