@@ -274,24 +274,31 @@ fn hand_updates(args: &Args, machine: &Machine, _: &Backend) -> Option<UpdatesRe
 #[cfg(feature = "fake")]
 fn hand_updates(args: &Args, machine: &Machine, backend: &Backend) -> Option<UpdatesRecorded> {
     use ol_api::updates::{InstallerStart, SleepingTimer, TrustedKey, UpdateHttp, UpdatesKit};
-    use ol_sim::updates::{release_key, respond};
+    use ol_sim::updates::FakeFeed;
 
     let (Updater::InProcess(story), Machine::Fake(_, Some(feed))) =
         (Updater::for_run(args, machine), machine)
     else {
         return None;
     };
+    let release = match FakeFeed::new() {
+        Ok(release) => release,
+        Err(error) => {
+            println!("OneLaunch: updates: {error}");
+            return None;
+        }
+    };
+    let (id, spki) = release.release_key();
     let clock = Arc::clone(&feed.clock);
     // Each answer takes a moment, as a real one does, so "Checking…" can be seen.
     let http = Arc::new(ol_platform_fake::update_http::ScriptedUpdates::new({
         let clock = Arc::clone(&clock);
         move |request| {
             std::thread::sleep(FAKE_ANSWER);
-            respond(story, VERSION, &clock, request)
+            release.respond(story, VERSION, &clock, request)
         }
     }));
     let installer = Arc::new(ol_platform_fake::RecordingInstaller::new());
-    let (id, spki) = release_key();
     backend.use_updates(UpdatesKit {
         http: Arc::clone(&http) as Arc<dyn UpdateHttp>,
         installer: Arc::clone(&installer) as Arc<dyn InstallerStart>,

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// The updater through the backend, on a release feed, an installer, a timer and a clock that exist only in the test: what a copy without a kit does, the background check and the button, automatic updates turned off and on, the install, and what a quit starts. The feed is the fake build's own, `ol_sim::updates`, signed by the fixtures' throwaway key; a test that needs a feed of its own wraps it.
+// The updater through the backend, on a release feed, an installer, a timer and a clock that exist only in the test: what a copy without a kit does, the background check and the button, automatic updates turned off and on, the install, and what a quit starts. The feed is the fake build's own, `ol_sim::updates`, signed by a key it made; a test that needs a feed of its own wraps it.
 
 use std::fs;
 use std::path::PathBuf;
@@ -21,13 +21,16 @@ use ol_platform_api::update_http::{UpdateAsk, UpdateRequest};
 use ol_platform_api::{CancelToken, Clock};
 use ol_platform_fake::update_http::{FakeAnswer, Part, ScriptedUpdates, in_parts};
 use ol_platform_fake::{FakeClock, InstallerAsked, RecordingInstaller};
-use ol_sim::updates::{INSTALLER, INSTALLER_NAME, UpdateStory, release_key, respond};
+use ol_services::updates::check::{Checked, check};
+use ol_services::updates::manifest::{RefusalReason, ReleaseKey, verify_manifest};
+use ol_services::updates::service::running_version;
+use ol_sim::updates::{FakeFeed, INSTALLER, INSTALLER_NAME, UpdateStory};
 use ol_testkit::{Scratch, oracle};
 use ol_vault::FakeVault;
 use time::macros::datetime;
 
-const VERSION: &str = "1.0.0-beta.3";
-const RELEASED: &str = "1.0.0-beta.4";
+const VERSION: &str = "1.0.0-beta.4";
+const RELEASED: &str = ol_sim::updates::VERSION;
 const WAIT: Duration = Duration::from_secs(20);
 const FIRST_CHECK: Duration = Duration::from_secs(15);
 
@@ -86,30 +89,45 @@ struct Rig {
     backend: Backend,
     logger: Logger,
     http: Arc<ScriptedUpdates>,
+    release: Arc<FakeFeed>,
     installer: Arc<RecordingInstaller>,
     timers: Arc<Timers>,
     clock: Arc<FakeClock>,
 }
 
-fn story(story: UpdateStory) -> impl FnOnce(Arc<dyn Clock>) -> Feed {
-    move |clock| Box::new(move |request| respond(story, VERSION, &clock, request))
+trait MakeFeed: FnOnce(Arc<FakeFeed>, Arc<dyn Clock>) -> Feed {}
+
+impl<T: FnOnce(Arc<FakeFeed>, Arc<dyn Clock>) -> Feed> MakeFeed for T {}
+
+fn story(story: UpdateStory) -> impl MakeFeed {
+    told(story, VERSION)
 }
 
-fn keys() -> Vec<TrustedKey> {
-    let (id, spki) = release_key();
+fn told(story: UpdateStory, running: &'static str) -> impl MakeFeed {
+    move |release: Arc<FakeFeed>, clock: Arc<dyn Clock>| -> Feed {
+        Box::new(move |request| release.respond(story, running, &clock, request))
+    }
+}
+
+fn trusted(release: &FakeFeed) -> Vec<TrustedKey> {
+    let (id, spki) = release.release_key();
     vec![TrustedKey { id, spki }]
 }
 
 impl Rig {
-    fn new(name: &str, feed: impl FnOnce(Arc<dyn Clock>) -> Feed) -> Self {
-        Self::starting(name, feed, |data_dir, logger| {
-            Backend::logging_to(logger.log()).start(data_dir, VERSION)
+    fn new(name: &str, feed: impl MakeFeed) -> Self {
+        Self::running(name, VERSION, feed)
+    }
+
+    fn running(name: &str, running: &'static str, feed: impl MakeFeed) -> Self {
+        Self::starting(name, feed, move |data_dir, logger| {
+            Backend::logging_to(logger.log()).start(data_dir, running)
         })
     }
 
     fn starting(
         name: &str,
-        feed: impl FnOnce(Arc<dyn Clock>) -> Feed,
+        feed: impl MakeFeed,
         start: impl FnOnce(PathBuf, &Logger) -> Backend,
     ) -> Self {
         let scratch = Scratch::new(name);
@@ -117,12 +135,14 @@ impl Rig {
         let logger = Logger::for_data_folder(&data_dir, LogOptions::default());
         let backend = start(data_dir, &logger);
         let clock = Arc::new(FakeClock::starting_at(datetime!(2026-11-06 16:46:23 UTC)));
-        let respond = feed(Arc::clone(&clock) as Arc<dyn Clock>);
+        let release = Arc::new(FakeFeed::new().unwrap());
+        let respond = feed(Arc::clone(&release), Arc::clone(&clock) as Arc<dyn Clock>);
         Self {
             scratch,
             backend,
             logger,
             http: Arc::new(ScriptedUpdates::new(respond)),
+            release,
             installer: Arc::new(RecordingInstaller::new()),
             timers: Arc::default(),
             clock,
@@ -136,7 +156,7 @@ impl Rig {
             clock: Arc::clone(&self.clock) as _,
             timer: Arc::clone(&self.timers) as _,
             pending: self.pending(),
-            keys: keys(),
+            keys: trusted(&self.release),
             this_copy,
         }
     }
@@ -261,17 +281,17 @@ struct Held {
     release: Sender<()>,
 }
 
-fn held_installer() -> (impl FnOnce(Arc<dyn Clock>) -> Feed, Held) {
+fn held_installer() -> (impl MakeFeed, Held) {
     let (paused_tx, paused) = channel();
     let (release, released) = channel();
     let paused_tx = Mutex::new(paused_tx);
     let released = Arc::new(Mutex::new(released));
-    let feed = move |clock: Arc<dyn Clock>| -> Feed {
+    let feed = move |release: Arc<FakeFeed>, clock: Arc<dyn Clock>| -> Feed {
         Box::new(move |request| {
             let asset =
                 request.ask() == UpdateAsk::Installer && request.url().host() != "github.com";
             if !asset {
-                return respond(UpdateStory::Ready, VERSION, &clock, request);
+                return release.respond(UpdateStory::Ready, VERSION, &clock, request);
             }
             let paused = lock(&paused_tx).clone();
             let released = Arc::clone(&released);
@@ -439,12 +459,13 @@ fn the_button_answers_checking_at_once_and_the_watcher_hears_the_end() {
 }
 
 macro_rules! stories {
-    ($($test:ident: $story:expr => $end:expr),* $(,)?) => {
+    ($($test:ident: $story:expr, $running:expr => $end:expr),* $(,)?) => {
         $(
             #[test]
             fn $test() {
                 let story: UpdateStory = $story;
-                let rig = Rig::new(&format!("api-updates-{}", story.name()), self::story(story)).handed_in();
+                let running: &'static str = $running;
+                let rig = Rig::running(&format!("api-updates-{}-{running}", story.name()), running, told(story, running)).handed_in();
                 let heard = rig.backend.update_changes();
                 assert_eq!(rig.check(), UpdateStatus::Checking);
                 let seen = until(&heard, is_over);
@@ -460,7 +481,7 @@ macro_rules! stories {
                         _ => None,
                     })
                     .collect();
-                if story == UpdateStory::Ready {
+                if matches!(end, UpdateStatus::Ready { .. }) {
                     assert!(percents.iter().any(|percent| (1..100).contains(percent)), "{seen:?}");
                     assert_eq!(rig.pending_files(), [INSTALLER_NAME]);
                 } else {
@@ -480,14 +501,56 @@ fn failed(step: UpdateStep, message: &str) -> UpdateStatus {
 }
 
 stories! {
-    the_story_ready_ends_ready: UpdateStory::Ready => UpdateStatus::Ready { version: RELEASED.to_owned() },
-    the_story_up_to_date_ends_up_to_date: UpdateStory::UpToDate => UpdateStatus::UpToDate { checked_at: String::new() },
-    the_story_unsigned_is_not_verified: UpdateStory::Unsigned => failed(UpdateStep::Verify, "the release is not signed"),
-    the_story_bad_signature_is_not_verified: UpdateStory::BadSignature => failed(UpdateStep::Verify, "the release signature does not match"),
-    the_story_hash_mismatch_fails_its_download: UpdateStory::HashMismatch => failed(UpdateStep::Download, "the downloaded file does not match the release"),
-    the_story_no_manifest_fails_its_check: UpdateStory::NoManifest => failed(UpdateStep::Check, "the latest release has no update manifest"),
-    the_story_http_503_fails_its_check: UpdateStory::Http503 => failed(UpdateStep::Check, "the update server answered HTTP 503"),
-    the_story_offline_fails_its_check: UpdateStory::Offline => failed(UpdateStep::Check, "the update server could not be reached"),
+    the_story_ready_ends_ready: UpdateStory::Ready, VERSION => UpdateStatus::Ready { version: RELEASED.to_owned() },
+    the_story_ready_ends_ready_for_a_copy_of_version_zero: UpdateStory::Ready, "0.0.0" => UpdateStatus::Ready { version: RELEASED.to_owned() },
+    the_story_ready_is_up_to_date_for_a_copy_that_runs_its_release: UpdateStory::Ready, RELEASED => UpdateStatus::UpToDate { checked_at: String::new() },
+    the_story_up_to_date_ends_up_to_date: UpdateStory::UpToDate, VERSION => UpdateStatus::UpToDate { checked_at: String::new() },
+    the_story_unsigned_is_not_verified: UpdateStory::Unsigned, VERSION => failed(UpdateStep::Verify, "the release is not signed"),
+    the_story_bad_signature_is_not_verified: UpdateStory::BadSignature, VERSION => failed(UpdateStep::Verify, "the release signature does not match"),
+    the_story_hash_mismatch_fails_its_download: UpdateStory::HashMismatch, VERSION => failed(UpdateStep::Download, "the downloaded file does not match the release"),
+    the_story_no_manifest_fails_its_check: UpdateStory::NoManifest, VERSION => failed(UpdateStep::Check, "the latest release has no update manifest"),
+    the_story_http_503_fails_its_check: UpdateStory::Http503, VERSION => failed(UpdateStep::Check, "the update server answered HTTP 503"),
+    the_story_offline_fails_its_check: UpdateStory::Offline, VERSION => failed(UpdateStep::Check, "the update server could not be reached"),
+}
+
+// The manifest one feed serves, read and checked by the app's own check, under the key of a feed.
+fn checked_manifest(release: &Arc<FakeFeed>, keys_of: &FakeFeed) -> Result<String, RefusalReason> {
+    let clock: Arc<dyn Clock> =
+        Arc::new(FakeClock::starting_at(datetime!(2026-11-06 16:46:23 UTC)));
+    let http = release.scripted(UpdateStory::Ready, VERSION, clock);
+    let (running, _) = running_version(VERSION, Ok(()));
+    let Checked::Newer { manifest, .. } = check(&http, &running).unwrap() else {
+        panic!("the release is not newer than {VERSION}");
+    };
+    let (id, spki) = keys_of.release_key();
+    verify_manifest(
+        &manifest,
+        &[ReleaseKey {
+            id: &id,
+            spki: &spki,
+        }],
+    )
+    .map(|verified| verified.version)
+    .map_err(|refusal| refusal.reason)
+}
+
+#[test]
+fn the_made_manifest_passes_the_apps_check_under_its_own_key_alone() {
+    let (one, other) = (
+        Arc::new(FakeFeed::new().unwrap()),
+        Arc::new(FakeFeed::new().unwrap()),
+    );
+    assert_ne!(one.release_key(), other.release_key());
+    assert_eq!(checked_manifest(&one, &one), Ok(RELEASED.to_owned()));
+    assert_eq!(checked_manifest(&other, &other), Ok(RELEASED.to_owned()));
+    assert_eq!(
+        checked_manifest(&one, &other),
+        Err(RefusalReason::UnknownKey)
+    );
+    assert_eq!(
+        checked_manifest(&other, &one),
+        Err(RefusalReason::UnknownKey)
+    );
 }
 
 #[test]
@@ -777,11 +840,11 @@ fn a_shut_down_during_a_download_cancels_it_and_leaves_no_file() {
     assert!(rig.starts().is_empty());
 }
 
-fn panicking(on: UpdateAsk) -> impl FnOnce(Arc<dyn Clock>) -> Feed {
-    move |clock| {
+fn panicking(on: UpdateAsk) -> impl MakeFeed {
+    move |release: Arc<FakeFeed>, clock: Arc<dyn Clock>| -> Feed {
         Box::new(move |request| {
             assert!(request.ask() != on, "the feed broke");
-            respond(UpdateStory::Ready, VERSION, &clock, request)
+            release.respond(UpdateStory::Ready, VERSION, &clock, request)
         })
     }
 }
