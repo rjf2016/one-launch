@@ -230,6 +230,10 @@ pub fn run(args: &[String]) -> Result<()> {
         notices::FILE,
         archive_bytes.len()
     );
+    println!(
+        "{}",
+        feed::built_line(&build.installer_name(), setup.len() as u64, sha512)
+    );
     Ok(())
 }
 

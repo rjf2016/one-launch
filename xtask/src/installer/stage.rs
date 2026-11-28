@@ -236,6 +236,8 @@ mod tests {
         assert!(added.contains("PostMessageW(i R1, i ${OL_QUIT_ASKED}, i 0, i 0)"));
         assert!(!added.contains("0x0010"));
         assert!(added.contains("FindWindowExW(i -3, i R0, w \"OneLaunch.Instance\", i 0)"));
+        assert!(added.contains("kernel32::ProcessIdToSessionId(i R7, *i .r0) i.R4"));
+        assert!(added.contains("kernel32::ProcessIdToSessionId(i R5, *i .r1) i.R4"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') {
+if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or [Environment]::UserName -cne 'runneradmin') {
     throw 'fresh-install.ps1 runs an installer and the app and writes the registry: it runs on a GitHub-hosted runner only, and this is not one.'
 }
 
