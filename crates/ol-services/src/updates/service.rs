@@ -1,10 +1,12 @@
-use std::path::PathBuf;
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use ol_formats::latest_yml::Yaml;
 use ol_platform_api::update_http::ReleaseTag;
-use ol_platform_api::{Clock, InstallerStart};
+use ol_platform_api::{CancelToken, Clock, InstallerStart};
 use ol_store::iso_timestamp;
 use semver::Version;
 use serde_json::{Value, json};
@@ -14,7 +16,8 @@ use super::check::Checked;
 use super::download::Fetched;
 use super::failure::UpdateFailure;
 use super::manifest::{
-    ManifestFile, ReleaseKey, Verified, open_held, sha512_of_open, verify_manifest,
+    ManifestFile, ReleaseKey, Verified, open_held, open_held_folder, sha512_of_open,
+    verify_manifest,
 };
 use crate::install::{UpdateStatus, UpdateStep, UpdateUnavailable};
 use crate::log::Log;
@@ -24,6 +27,8 @@ pub const CHECK_EVERY: Duration = Duration::from_millis(6 * 60 * 60 * 1000);
 
 const SESSION_END: &str = "Windows is shutting down or signing out";
 const CRASH: &str = "an unexpected error happened in this run";
+// The installer waits 300 ms and then a further second before it looks at a running copy, so this one is gone by then.
+const HOLD_AFTER_START: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
@@ -414,11 +419,7 @@ impl Updates {
             );
             return;
         }
-        let held = open_held(&update.path).and_then(|mut file| {
-            let measured = sha512_of_open(&mut file)?;
-            Ok((file, measured))
-        });
-        let held = match held {
+        let held = match hold(&update.path) {
             Err(error) => {
                 self.log.warn(
                     "update install refused: the downloaded file cannot be read",
@@ -433,7 +434,7 @@ impl Updates {
                 );
                 return;
             }
-            Ok((file, _)) => file,
+            Ok((held, _)) => held,
         };
         let args: &[&str] = if relaunch {
             &["--updated", "/S", "--force-run"]
@@ -441,6 +442,9 @@ impl Updates {
             &["--updated", "/S"]
         };
         let started = installer.start(&update.path, args);
+        if started {
+            self.clock.sleep(HOLD_AFTER_START, &CancelToken::new());
+        }
         drop(held);
         self.log.info(
             "update install",
@@ -491,6 +495,18 @@ impl Updates {
         };
         self.log.warn(line, meta);
     }
+}
+
+// The updater's folder, then `pending`, then the installer, each held so nothing can move it while the installer starts; and the installer's hash.
+fn hold(installer: &Path) -> io::Result<(Vec<File>, String)> {
+    let no_folder = || io::Error::new(io::ErrorKind::InvalidInput, "the file has no folder");
+    let pending = installer.parent().ok_or_else(no_folder)?;
+    let updater = pending.parent().ok_or_else(no_folder)?;
+    let mut held = vec![open_held_folder(updater)?, open_held_folder(pending)?];
+    let mut file = open_held(installer)?;
+    let measured = sha512_of_open(&mut file)?;
+    held.push(file);
+    Ok((held, measured))
 }
 
 fn first_12(sha512: &str) -> &str {

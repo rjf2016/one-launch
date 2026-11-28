@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use ol_api::install::{DATA_DIR_FLAG, DataDirSource, data_dir_from_args};
+use ol_api::install::{DataDirSource, data_dir_from_args};
 
 use crate::boxes::Boxes;
 
@@ -64,22 +64,19 @@ pub struct Refused {
     pub shown: Option<Boxes>,
 }
 
-// A development build takes only what it knows and a data folder it is given. An installed build reads --data-dir= as the Electron app does, else runs on the real data folder, and ignores what it does not know: a windowed exe that refused an argument would just not start.
+// A development build takes only what it knows and a data folder it is given. An installed build reads --data-dir= as the Electron app does, else runs on the real data folder, and ignores what it does not know, the capture and the probe among it: a windowed exe that refused an argument would just not start.
 pub fn for_build(
     installed: bool,
     arguments: &[String],
     real_folder: impl FnOnce() -> Option<PathBuf>,
 ) -> Result<Args, Refused> {
     if !installed {
-        return Args::read(arguments, false).map_err(|problem| Refused {
+        return Args::read(arguments).map_err(|problem| Refused {
             problem,
             shown: None,
         });
     }
-    let mut args = Args::read(arguments, true).map_err(|problem| Refused {
-        problem,
-        shown: None,
-    })?;
+    let mut args = Args::read_installed(arguments);
     let refused = |problem: String| Refused {
         problem,
         shown: Some(Boxes::for_run(&args)),
@@ -115,10 +112,25 @@ fn takes_a_value(name: &str) -> bool {
 impl Args {
     #[cfg(test)]
     pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Self, String> {
-        Self::read(&arguments.collect::<Vec<_>>(), false)
+        Self::read(&arguments.collect::<Vec<_>>())
     }
 
-    fn read(arguments: &[String], installed: bool) -> Result<Self, String> {
+    fn read_installed(arguments: &[String]) -> Self {
+        let given = |flag: &str| arguments.iter().any(|argument| argument == flag);
+        Self {
+            data_dir: PathBuf::new(),
+            data_dir_source: DataDirSource::Flag,
+            check: None,
+            doctor: given("--doctor").then_some(DoctorVault::OfThisUser),
+            relaunched: given(RELAUNCHED),
+            #[cfg(feature = "fake")]
+            fake: None,
+            #[cfg(not(feature = "fake"))]
+            real_launchers: false,
+        }
+    }
+
+    fn read(arguments: &[String]) -> Result<Self, String> {
         let (mut data_dir, mut file, mut probe) = (None, None, false);
         let (mut doctor, mut fake_vault) = (false, false);
         let mut plan = CapturePlan::default();
@@ -165,13 +177,7 @@ impl Args {
                 fake_vault = true;
                 continue;
             }
-            if installed && argument.starts_with(DATA_DIR_FLAG) {
-                continue;
-            }
             let Some((name, value)) = argument.split_once('=') else {
-                if installed {
-                    continue;
-                }
                 return Err(if argument == "--data-dir" {
                     "write the data folder as --data-dir=<folder>, in one word".to_owned()
                 } else {
@@ -179,9 +185,6 @@ impl Args {
                 });
             };
             if !takes_a_value(name) {
-                if installed {
-                    continue;
-                }
                 return Err(format!("unknown argument {name}"));
             }
             if value.is_empty() {
@@ -228,15 +231,10 @@ impl Args {
             }
             steps |= name.starts_with("--capture-");
         }
-        let data_dir = if installed {
-            PathBuf::new()
-        } else {
-            let data_dir = data_dir.ok_or("refusing to start without --data-dir=<folder>")?;
-            if !data_dir.is_absolute() {
-                return Err("--data-dir=<folder> must be an absolute path".to_owned());
-            }
-            data_dir
-        };
+        let data_dir = data_dir.ok_or("refusing to start without --data-dir=<folder>")?;
+        if !data_dir.is_absolute() {
+            return Err("--data-dir=<folder> must be an absolute path".to_owned());
+        }
         if start_hidden && plan.sweep.is_some() {
             return Err(
                 "--capture-sweep does not go with --start-hidden: a window in the tray draws no frames"

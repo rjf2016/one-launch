@@ -1,6 +1,7 @@
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use ol_model::SettingKey;
 use ol_store::{
@@ -17,6 +18,9 @@ const DATABASE: &str = "onelaunch.db";
 const WAL: &str = "onelaunch.db-wal";
 const SHM: &str = "onelaunch.db-shm";
 const LOCAL_STATE: &str = "Local State";
+const PARTIAL: &str = "takeover.partial";
+const TRIES: usize = 3;
+const BETWEEN_TRIES: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Error)]
 pub enum OpenError {
@@ -90,8 +94,29 @@ pub fn rollback_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("backups").join("takeover")
 }
 
-// The folder is the mark that the copy was made, so a later start never copies what this build wrote.
 pub fn keep_for_rollback(data_dir: &Path) -> Result<Kept, KeepError> {
+    keep_for_rollback_waiting(data_dir, std::thread::sleep)
+}
+
+// Another program may hold the database for a moment; a start that gave up at once would open and write it, and the next start would keep what this build wrote.
+pub fn keep_for_rollback_waiting(
+    data_dir: &Path,
+    mut wait: impl FnMut(Duration),
+) -> Result<Kept, KeepError> {
+    let mut tries = 1;
+    loop {
+        match keep_once(data_dir) {
+            Err(_) if tries < TRIES => {
+                wait(BETWEEN_TRIES);
+                tries += 1;
+            }
+            kept => return kept,
+        }
+    }
+}
+
+// The folder is the mark that the copy was made, so a later start never copies what this build wrote. It gets its name only when every file is in it.
+fn keep_once(data_dir: &Path) -> Result<Kept, KeepError> {
     let folder = rollback_dir(data_dir);
     match fs::symlink_metadata(&folder) {
         Ok(_) => return Ok(Kept::Earlier),
@@ -105,14 +130,27 @@ pub fn keep_for_rollback(data_dir: &Path) -> Result<Kept, KeepError> {
         Err(error) => return Err(error.into()),
     };
     fs::create_dir_all(data_dir.join("backups"))?;
-    match fs::create_dir(&folder) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(Kept::Earlier),
+    if !has_database {
+        return match fs::create_dir(&folder) {
+            Ok(()) => Ok(Kept::Now(0)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(Kept::Earlier),
+            Err(error) => Err(error.into()),
+        };
+    }
+    let partial = folder.with_file_name(PARTIAL);
+    match fs::symlink_metadata(&partial) {
+        Ok(_) if is_plain_folder(&partial) => fs::remove_dir_all(&partial)?,
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the place of the partial copy is not a plain folder",
+            )
+            .into());
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    if !has_database {
-        return Ok(Kept::Now(0));
-    }
+    fs::create_dir(&partial)?;
     let key = local_state_path(data_dir);
     let mut sources = vec![
         (database.clone(), DATABASE),
@@ -122,10 +160,10 @@ pub fn keep_for_rollback(data_dir: &Path) -> Result<Kept, KeepError> {
     if key.parent().is_some_and(is_plain_folder) {
         sources.push((key, LOCAL_STATE));
     }
-    copy_into(&folder, &sources)
-        .map(Kept::Now)
+    copy_into(&partial, &sources)
+        .and_then(|copied| fs::rename(&partial, &folder).map(|()| Kept::Now(copied)))
         .map_err(|error| {
-            let _ = fs::remove_dir_all(&folder);
+            let _ = fs::remove_dir_all(&partial);
             error.into()
         })
 }

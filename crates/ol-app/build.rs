@@ -11,10 +11,13 @@ fn main() {
     for (name, _) in INSTALLED_BUILD_SWITCHES {
         println!("cargo::rerun-if-env-changed={name}");
     }
-    println!("cargo::rustc-check-cfg=cfg(installed)");
-    if installed_build(switch) {
-        println!("cargo::rustc-cfg=installed");
-    }
+    let answer = generated_file(
+        installed_build(switch),
+        switch("CARGO_FEATURE_FAKE").is_some(),
+    )
+    .unwrap_or_else(|refused| panic!("{refused}"));
+    let out = std::path::PathBuf::from(switch("OUT_DIR").expect("cargo names OUT_DIR"));
+    std::fs::write(out.join(GENERATED), answer).expect("the build folder takes the latch's answer");
     let file_version = concat!(
         env!("CARGO_PKG_VERSION_MAJOR"),
         ".",

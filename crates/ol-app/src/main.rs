@@ -8,9 +8,6 @@ mod capture;
 mod fake;
 mod probe;
 
-#[cfg(all(installed, feature = "fake"))]
-compile_error!("an installed build never carries the fake launchers");
-
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -52,7 +49,7 @@ use crate::args::{Args, Check, DoctorVault};
 use crate::boxes::Boxes;
 
 // Open only in a build made on a GitHub-hosted runner by the release workflow: build.rs decides.
-const INSTALLED: bool = cfg!(installed);
+include!(concat!(env!("OUT_DIR"), "/installed_build.rs"));
 const TITLE: &str = "One Launch";
 // As in the Electron app: no picture of a fake run can pass for a real one.
 #[cfg(feature = "fake")]
@@ -2088,11 +2085,21 @@ mod tests {
         }
     }
 
-    // build.rs declares the cfg the latch sets, and only main.rs reads it: once for INSTALLED and once to refuse the fake launchers in an installed build.
+    // build.rs writes the latch's answer to a file of its own, and only main.rs includes it; no cfg carries it, so no compiler flag can open it.
     #[test]
     fn the_latch_is_read_in_one_place() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut found = Vec::new();
+        let word = ["install", "ed"].concat();
+        let generated = latch::GENERATED;
+        let include = [
+            "include!(concat!(env!(\"OUT_",
+            "DIR\"),\"/",
+            generated,
+            "\"));",
+        ]
+        .concat();
+        let mut cfgs = Vec::new();
+        let mut includes = Vec::new();
         let mut folders = vec![root.join("crates")];
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(&folder).unwrap() {
@@ -2103,25 +2110,95 @@ mod tests {
                     }
                 } else if path.extension().is_some_and(|extension| extension == "rs") {
                     let text = std::fs::read_to_string(&path).unwrap();
-                    for read in ["cfg!(", "cfg(", "all(", "any(", "not("] {
-                        let count = text.matches(&format!("{read}{}", "installed")).count();
-                        if count > 0 {
-                            let path = path.strip_prefix(&root).unwrap().to_string_lossy();
-                            found.push((path.replace('\\', "/"), read, count));
-                        }
+                    let name = path.strip_prefix(&root).unwrap().to_string_lossy();
+                    let name = name.replace('\\', "/");
+                    if cfg_names(&text, &word) {
+                        cfgs.push(name.clone());
+                    }
+                    let tight: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+                    for _ in 0..tight.matches(&include).count() {
+                        includes.push(name.clone());
                     }
                 }
             }
         }
-        found.sort();
-        assert_eq!(
-            found,
-            [
-                ("crates/ol-app/build.rs".to_owned(), "cfg(", 1),
-                ("crates/ol-app/src/main.rs".to_owned(), "all(", 1),
-                ("crates/ol-app/src/main.rs".to_owned(), "cfg!(", 1),
-            ]
-        );
+        assert_eq!(cfgs, Vec::<String>::new());
+        assert_eq!(includes, ["crates/ol-app/src/main.rs"]);
+    }
+
+    // Whether a cfg, cfg! or cfg_attr anywhere in the text names the word as a bare name, however it is spaced.
+    fn cfg_names(text: &str, word: &str) -> bool {
+        let chars: Vec<char> = text.chars().collect();
+        let mut at = 0;
+        while at + 3 <= chars.len() {
+            if chars[at..at + 3] != ['c', 'f', 'g'] {
+                at += 1;
+                continue;
+            }
+            let mut next = at + 3;
+            if chars.get(next) == Some(&'!') {
+                next += 1;
+            } else if chars[next..].starts_with(&['_', 'a', 't', 't', 'r']) {
+                next += 5;
+            }
+            while chars.get(next).is_some_and(|c| c.is_whitespace()) {
+                next += 1;
+            }
+            at += 3;
+            if chars.get(next) != Some(&'(') {
+                continue;
+            }
+            let (mut depth, mut quoted, mut name) = (0_usize, false, String::new());
+            for &c in &chars[next..] {
+                if c.is_alphanumeric() || c == '_' {
+                    name.push(c);
+                    continue;
+                }
+                if !quoted && name == word {
+                    return true;
+                }
+                name.clear();
+                match c {
+                    '"' => quoted = !quoted,
+                    '(' if !quoted => depth += 1,
+                    ')' if !quoted => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn a_cfg_naming_the_latch_is_found_however_it_is_spaced() {
+        let word = ["install", "ed"].concat();
+        for found in [
+            "#[cfg(W)]",
+            "cfg!(W)",
+            "#[cfg_attr(W, allow(x))]",
+            "#[cfg ( W )]",
+            "cfg!\n(\n  W\n)",
+            "#[cfg(all(feature = \"fake\", W))]",
+            "#[cfg(not(any(test, W)))]",
+            "#[cfg_attr( not( W ), x)]",
+        ] {
+            assert!(cfg_names(&found.replace('W', &word), &word), "{found}");
+        }
+        for clean in [
+            "#[cfg(test)]",
+            "#[cfg(feature = \"W\")]",
+            "let W = cfg!(test);",
+            "fn W() {}",
+            "#[cfg(not(feature = \"fake\"))] fn W()",
+            "#[cfg(Wx)]",
+        ] {
+            assert!(!cfg_names(&clean.replace('W', &word), &word), "{clean}");
+        }
     }
 
     #[test]
@@ -2262,32 +2339,84 @@ mod tests {
             let refused = started(set, true).expect_err("refused");
             assert_eq!(refused.problem, said, "{set:?}");
             assert_eq!(refused.shown, Some(boxes::Boxes::Windows), "{set:?}");
-            let in_a_probe: Vec<&str> = set.iter().copied().chain(["--probe"]).collect();
-            let refused = started(&in_a_probe, true).expect_err("refused");
-            assert_eq!(refused.shown, Some(boxes::Boxes::Recording), "{set:?}");
+            for check in CHECKS {
+                let in_a_check: Vec<&str> = set.iter().chain(check).copied().collect();
+                let refused = started(&in_a_check, true).expect_err("refused");
+                assert_eq!(refused.problem, said, "{in_a_check:?}");
+                assert_eq!(refused.shown, Some(boxes::Boxes::Windows), "{in_a_check:?}");
+            }
         }
         let nowhere = started_on(&[], true, None).expect_err("no folder");
         assert_eq!(nowhere.shown, Some(boxes::Boxes::Windows));
+        let nowhere = started_on(&["--probe"], true, None).expect_err("no folder");
+        assert_eq!(nowhere.shown, Some(boxes::Boxes::Windows));
         assert!(started_on(&[r"--data-dir=D:\scratch\data"], true, None).is_ok());
-        let sweep = started(
-            &[r"--capture=D:\a.png", "--capture-sweep=5", "--start-hidden"],
-            true,
-        )
-        .expect_err("refused");
-        assert_eq!(sweep.shown, None);
+    }
+
+    const ODD: [&[&str]; 9] = [
+        &[r"--capture=D:\a.png", "--capture-row=x"],
+        &["--capture-row=x"],
+        &["--capture="],
+        &[r#"--capture=D:\shots" --capture-row=3"#],
+        &[r"--capture=D:\a.png", "--probe"],
+        &["--start-hidden", "--capture-sweep=3"],
+        &[r"--capture=D:\a.png", "--capture-sweep=5", "--start-hidden"],
+        &["--capture-size=0x0", "--capture-keys=", "--capture-focus"],
+        &["--real-launchers", "--probe", "--capture-type=a\"b"],
+    ];
+
+    #[test]
+    fn an_installed_build_ignores_the_capture_and_the_probe_and_never_refuses_their_values() {
+        let mut sets: Vec<&[&str]> = CHECKS.to_vec();
+        sets.extend(ODD);
+        for set in sets {
+            let args = started(set, true).unwrap_or_else(|refused| panic!("{set:?}: {refused:?}"));
+            assert_eq!(args.data_dir, PathBuf::from(REAL), "{set:?}");
+            assert_eq!(args.data_dir_source, DataDirSource::Default, "{set:?}");
+            assert_eq!(args.check, None, "{set:?}");
+            assert_eq!(args.doctor, None, "{set:?}");
+            assert_eq!(
+                boxes::Boxes::for_run(&args),
+                boxes::Boxes::Windows,
+                "{set:?}"
+            );
+        }
+        for set in [
+            &["--doctor"][..],
+            &["--real-launchers", "--doctor"],
+            &["--doctor", "--real-launchers", "--updated"],
+            &["--doctor", r"--capture=D:\a.png", "--probe"],
+            &["--doctor", "--fake-vault"],
+        ] {
+            let args = started(set, true).unwrap_or_else(|refused| panic!("{set:?}: {refused:?}"));
+            assert_eq!(args.doctor, Some(args::DoctorVault::OfThisUser), "{set:?}");
+            assert_eq!(args.check, None, "{set:?}");
+            assert_eq!(args.data_dir_source, DataDirSource::Default, "{set:?}");
+        }
     }
 
     #[test]
-    fn an_installed_build_reaches_the_real_launchers_and_updater_but_never_in_a_check() {
-        let plain: [&[&str]; 5] = [
-            &[],
-            &["--updated"],
-            &["--start-hidden"],
-            &["--frobnicate"],
-            &[r"--data-dir=D:\scratch\data"],
+    fn an_installed_build_reaches_the_real_launchers_and_updater_but_never_in_a_doctor_run() {
+        let mut plain: Vec<Vec<&str>> = vec![
+            vec![],
+            vec!["--updated"],
+            vec!["--start-hidden"],
+            vec!["--frobnicate"],
+            vec!["--real-launchers"],
+            vec![r"--data-dir=D:\scratch\data"],
         ];
+        plain.extend(CHECKS.iter().map(|check| check.to_vec()));
+        plain.extend(CHECKS.iter().map(|check| {
+            [r"--data-dir=D:\scratch\data"]
+                .iter()
+                .chain(*check)
+                .copied()
+                .collect()
+        }));
+        plain.extend(ODD.iter().map(|odd| odd.to_vec()));
         for set in plain {
-            let args = started(set, true).unwrap();
+            let args = started(&set, true).unwrap();
+            assert!(guarded(&args, true).is_empty(), "{set:?}");
             #[cfg(not(feature = "fake"))]
             {
                 assert!(reaches_real_launchers(&args, true), "{set:?}");
@@ -2313,18 +2442,17 @@ mod tests {
                 );
             }
         }
-        let mut checks: Vec<Vec<&str>> = CHECKS.iter().map(|check| check.to_vec()).collect();
-        checks.extend(CHECKS.iter().map(|check| {
-            [r"--data-dir=D:\scratch\data"]
-                .iter()
-                .chain(*check)
-                .copied()
-                .collect()
-        }));
-        checks.push(vec!["--doctor"]);
-        checks.push(vec!["--updated", "--probe"]);
-        for set in checks {
-            let args = started(&set, true).unwrap();
+        for set in [
+            &["--doctor"][..],
+            &["--doctor", "--real-launchers"],
+            &["--doctor", "--probe"],
+            &[
+                r"--data-dir=D:\scratch\data",
+                "--doctor",
+                r"--capture=D:\a.png",
+            ],
+        ] {
+            let args = started(set, true).unwrap();
             assert_eq!(Net::for_run(&args, true), Net::Nothing, "{set:?}");
             assert_eq!(
                 Updater::for_run(&args, &Machine::None, true),
@@ -2338,12 +2466,7 @@ mod tests {
             );
             #[cfg(not(feature = "fake"))]
             assert!(!reaches_real_launchers(&args, true), "{set:?}");
-            assert!(
-                guarded(&args, true)
-                    .iter()
-                    .all(|(argument, _)| *argument == "--capture"),
-                "{set:?}"
-            );
+            assert!(guarded(&args, true).is_empty(), "{set:?}");
         }
     }
 
@@ -2593,7 +2716,7 @@ mod latch {
     include!("latch.rs");
 
     mod tests {
-        use super::installed_build;
+        use super::{GENERATED, generated_file, installed_build};
 
         const ALL: [(&str, &str); 3] = [
             ("ONELAUNCH_INSTALLED_BUILD", "1"),
@@ -2650,6 +2773,29 @@ mod latch {
             let mut swapped = ALL;
             (swapped[0].1, swapped[1].1) = ("true", "1");
             assert!(!open_with(&swapped));
+        }
+
+        #[test]
+        fn the_generated_file_holds_the_answer_and_an_installed_build_never_carries_the_fake_launchers()
+         {
+            assert_eq!(
+                generated_file(false, false).as_deref(),
+                Ok("pub const INSTALLED: bool = false;\n")
+            );
+            assert_eq!(
+                generated_file(false, true).as_deref(),
+                Ok("pub const INSTALLED: bool = false;\n")
+            );
+            assert_eq!(
+                generated_file(true, false).as_deref(),
+                Ok("pub const INSTALLED: bool = true;\n")
+            );
+            let refused = generated_file(true, true).unwrap_err();
+            assert!(
+                refused.contains("never carries the fake launchers"),
+                "{refused}"
+            );
+            assert!(GENERATED.ends_with(".rs"));
         }
     }
 }
