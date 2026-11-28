@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
 use ol_platform_api::{FileReader, FileWriter};
@@ -31,6 +32,25 @@ impl FileReader for WindowsFiles {
         let mut bytes = Vec::new();
         file.take(length).read_to_end(&mut bytes)?;
         Ok(bytes)
+    }
+
+    // The handle is the link itself, never its target, so what is read is what was checked.
+    fn read_plain_range(&self, path: &str, from: u64, length: u64) -> io::Result<Option<Vec<u8>>> {
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        let metadata = file.metadata()?;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || !metadata.is_file() {
+            return Ok(None);
+        }
+        file.seek(SeekFrom::Start(from))?;
+        let mut bytes = Vec::new();
+        file.take(length).read_to_end(&mut bytes)?;
+        Ok(Some(bytes))
     }
 
     fn list(&self, folder: &str) -> io::Result<Vec<String>> {

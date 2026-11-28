@@ -14,12 +14,12 @@ use ol_formats::steam::manifests::{
     is_app_manifest_file, is_fully_installed, needs_update, parse_app_manifest,
     parse_library_folders,
 };
-use ol_formats::winpath::{join, normalize_launcher_path, path_key, resolve_from};
+use ol_formats::winpath::{join, normalize_launcher_path, path_key, resolve_from, same_path};
 use ol_model::{
     InstallSource, InstalledGame, LauncherId, LauncherInstall, RememberedAccount, RunningGame,
     RunningGameSource,
 };
-use ol_platform_api::{CancelToken, Hive, Platform, ProcessArg};
+use ol_platform_api::{CancelToken, Hive, Platform, ProcessArg, RegistryKind, RegistryReader};
 use ol_runtime::{TimingOverrides, wait_until};
 use time::OffsetDateTime;
 
@@ -29,7 +29,7 @@ use crate::running::game_with_running_process;
 
 pub use crate::directory::AccountRef;
 pub(crate) use plan::step;
-pub use plan::{PlanContext, STEP, SwitchPreflight, close_message};
+pub use plan::{NOT_UTF8, PlanContext, STEP, SwitchPreflight, close_message};
 
 pub const HKCU_KEY: &str = r"Software\Valve\Steam";
 pub const HKLM_KEY: &str = r"SOFTWARE\WOW6432Node\Valve\Steam";
@@ -196,7 +196,7 @@ impl<'a> SteamAdapter<'a> {
             })
     }
 
-    // The first of these that holds steam.exe: the folder chosen in Settings, the two registry values, the usual place.
+    // The first of these that holds steam.exe: the folder chosen in Settings, the two registry values, the usual place. SteamExe only respells the steam.exe of SteamPath; naming anything else, it is passed over.
     pub fn detect_install(&self) -> Result<Option<LauncherInstall>, AdapterError> {
         let registry = &self.platform.registry;
         if let Some(chosen) =
@@ -211,7 +211,8 @@ impl<'a> SteamAdapter<'a> {
                 .filter(|exe| !exe.is_empty())
             {
                 let exe = normalize_launcher_path(&exe);
-                if self.platform.files.exists(&exe) {
+                // Any program of the user can set SteamExe, and what it names is handed the password: only steam.exe of this folder is taken.
+                if same_path(&exe, &found.exe_path) && self.platform.files.exists(&exe) {
                     found.exe_path = exe;
                 }
             }
@@ -378,6 +379,21 @@ impl<'a> SteamAdapter<'a> {
             .platform
             .registry
             .get_dword(Hive::Hkcu, HKCU_KEY, "RememberPassword")?)
+    }
+
+    // Why a switch or a restore would lose one of the two values it writes, the first that is there with another type.
+    pub fn unclear_registry(&self) -> Result<Option<String>, AdapterError> {
+        let registry: &dyn RegistryReader = self.platform.registry.as_ref();
+        for (name, kind) in [
+            ("AutoLoginUser", RegistryKind::Text),
+            ("RememberPassword", RegistryKind::Dword),
+        ] {
+            if let Some(unclear) = crate::unclear_value(registry, Hive::Hkcu, HKCU_KEY, name, kind)?
+            {
+                return Ok(Some(unclear));
+            }
+        }
+        Ok(None)
     }
 
     // The account id Steam last signed in, which it does not clear when it exits.

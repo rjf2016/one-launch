@@ -542,6 +542,33 @@ fn pins_only_well_formed_ed25519_keys_whose_ids_match_their_bytes() {
 }
 
 #[test]
+fn pins_exactly_the_release_keys_the_oracle_names_in_its_order() {
+    let recorded: Value = serde_json::from_str(
+        &std::fs::read_to_string(ol_testkit::oracle("fixtures/updates/README-keys.json"))
+            .expect("the key list is read"),
+    )
+    .expect("the key list is JSON");
+    let expected: Vec<&str> = recorded["pinnedReleaseKeyIds"]
+        .as_array()
+        .expect("a list of key ids")
+        .iter()
+        .map(|id| id.as_str().expect("a key id"))
+        .collect();
+    let pinned: Vec<&str> = RELEASE_KEYS.iter().map(|key| key.id).collect();
+    assert_eq!(pinned, expected);
+    for key in RELEASE_KEYS {
+        let der = STANDARD.decode(key.spki).expect("base64");
+        let digest = sha2::Sha256::digest(&der);
+        let hex: String = digest[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(key.id, hex);
+        assert_eq!(key.id, key_id_of(&der));
+    }
+}
+
+#[test]
 fn hashes_the_same_bytes_the_same_way_streamed_and_in_one_go() {
     let scratch = ol_testkit::Scratch::new("updates-hash");
     let path = scratch.join("setup.exe");

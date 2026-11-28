@@ -8,7 +8,7 @@ use ol_formats::epic::session::{parse_blob, serialize_blob, session_blob_from_in
 use ol_formats::riot::session::{self as riot_session, RiotSessionBlob};
 use ol_formats::winpath::join;
 use ol_model::LauncherId;
-use ol_platform_api::{Platform, ProcessInfo};
+use ol_platform_api::{LauncherFolders, Platform, ProcessInfo};
 use ol_platform_fake::{
     FakeClock, FakeProcesses, FakeRegistry, FakeRiotLaunch, FakeShell, OpLog, ProcessKnobs,
     RegistryValue,
@@ -123,6 +123,16 @@ pub struct FakeLaunchers {
     pub seed: Seed,
     // What the release feed of this run tells, if anything: without a story the run has no updater.
     pub update_story: Option<UpdateStory>,
+}
+
+impl FakeLaunchers {
+    pub fn folders(&self) -> LauncherFolders {
+        LauncherFolders {
+            app_data: self.app_data.clone(),
+            local_app_data: self.local_app_data.clone(),
+            program_data: self.program_data.clone(),
+        }
+    }
 }
 
 fn shape(message: impl Into<String>) -> ScenarioError {

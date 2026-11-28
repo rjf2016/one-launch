@@ -73,6 +73,7 @@ fn capture_epic(epic: &EpicAdapter<'_>, account: &AccountRef) -> Result<(), Adap
     let login = &account.login;
     let blob = text
         .as_deref()
+        .map(String::as_str)
         .and_then(session_blob_from_ini)
         .filter(|_| current.disk.remembered);
     let Some(blob) = blob else {

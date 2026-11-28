@@ -8,6 +8,7 @@ use ol_store::Store;
 use ol_vault::{Secret, Vault, VaultError};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::accounts::{self, AccountError};
 
@@ -87,20 +88,39 @@ impl Timer for SleepingTimer {
 }
 
 type Fingerprint = [u8; 32];
+type Salt = [u8; 32];
 
 // A clear that finds the clipboard held open is tried again this often, and is still pending for the clear at quit after that.
 const CLEAR_TRIES: u32 = 5;
 const CLEAR_RETRY: Duration = Duration::from_secs(2);
 
-fn fingerprint(text: &str) -> Fingerprint {
-    Sha256::digest(text.as_bytes()).into()
+// Salted per copy, so the fingerprint held for the clear cannot be matched against a list of likely passwords.
+fn fingerprint(salt: &Salt, text: &str) -> Zeroizing<Fingerprint> {
+    let mut hasher = Sha256::new();
+    hasher.update(salt);
+    hasher.update(text.as_bytes());
+    Zeroizing::new(hasher.finalize().into())
 }
 
 struct Pending {
+    salt: Salt,
     fingerprint: Fingerprint,
     length: usize,
     cancel: CancelToken,
     copy: u64,
+}
+
+impl Pending {
+    fn holds(&self, text: &str) -> bool {
+        *fingerprint(&self.salt, text) == self.fingerprint
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.salt.zeroize();
+        self.fingerprint.zeroize();
+    }
 }
 
 #[derive(Default)]
@@ -150,6 +170,10 @@ impl ClipboardService {
                 "the text holds a character the clipboard cannot carry".to_owned(),
             ));
         }
+        let mut salt = Zeroizing::new([0_u8; 32]);
+        getrandom::fill(salt.as_mut_slice()).map_err(|_| {
+            ClipboardError::Refused("no random bytes could be had to mark the copy".to_owned())
+        })?;
         let history_excluded = match inner.board.write_private(text) {
             Ok(()) => true,
             Err(ClipboardError::Unmarked(_)) => {
@@ -165,7 +189,8 @@ impl ClipboardService {
         state.copies += 1;
         let cancel = CancelToken::new();
         state.pending = Some(Pending {
-            fingerprint: fingerprint(text),
+            salt: *salt,
+            fingerprint: *fingerprint(&salt, text),
             length: text.encode_utf16().count(),
             cancel: cancel.clone(),
             copy,
@@ -224,10 +249,9 @@ impl Inner {
         if copy.is_some_and(|copy| copy != pending.copy) {
             return Cleared::No;
         }
-        let (copied, length) = (pending.fingerprint, pending.length);
         let Ok(cleared) = self
             .board
-            .clear_if(length, &|held| fingerprint(held) == copied)
+            .clear_if(pending.length, &|held| pending.holds(held))
         else {
             return Cleared::Busy;
         };
@@ -260,4 +284,19 @@ pub fn copy_account_field(
     clipboard
         .copy_sensitive(&text)
         .map_err(CopyError::Clipboard)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fingerprint_is_of_the_salt_and_the_text_together() {
+        let text = "placeholder";
+        let (one, two) = ([1_u8; 32], [2_u8; 32]);
+        assert!(*fingerprint(&one, text) == *fingerprint(&one, text));
+        assert!(*fingerprint(&one, text) != *fingerprint(&two, text));
+        let unsalted: Fingerprint = Sha256::digest(text.as_bytes()).into();
+        assert!(*fingerprint(&one, text) != unsalted);
+    }
 }

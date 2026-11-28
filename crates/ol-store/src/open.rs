@@ -126,6 +126,8 @@ fn prepare(conn: &Connection, busy_timeout: Duration) -> Result<(), StoreError> 
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // A forgotten sign-in or removed password would otherwise stay readable in a freed page.
+        conn.pragma_update(None, "secure_delete", "ON")?;
         keep_out_of_temp(conn)?;
         quick_check(conn)?;
         // A page write that is rolled back shows the file is ours to use: a lock held elsewhere fails as busy, a read-only file as read-only.

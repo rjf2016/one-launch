@@ -8,7 +8,7 @@ use std::path::Path;
 use time::{Duration, OffsetDateTime};
 
 use crate::atomic::{name_beside, trying_first};
-use crate::{Files, Hive, Registry, RegistryData};
+use crate::{Files, Hive, Registry, RegistryData, RegistryKind};
 
 fn names(listed: &[crate::RegistryNamedValue]) -> Vec<&str> {
     listed.iter().map(|value| value.name.as_str()).collect()
@@ -68,6 +68,17 @@ pub fn registry(registry: &dyn Registry, base: &str) {
         );
     }
     assert_eq!(registry.get_string(Hive::Hklm, &key, "Name").unwrap(), None);
+
+    for (name, kind) in [
+        ("NAME", Some(RegistryKind::Text)),
+        ("Count", Some(RegistryKind::Dword)),
+        ("Token", Some(RegistryKind::Binary)),
+        ("", Some(RegistryKind::Text)),
+        ("Missing", None),
+    ] {
+        assert_eq!(registry.kind_of(hive, &key, name).unwrap(), kind, "{name}");
+    }
+    assert_eq!(registry.kind_of(hive, &nowhere, "Name").unwrap(), None);
 
     let listed = registry.list_values(hive, &key).unwrap();
     assert_eq!(names(&listed), ["", "Count", "Name", "Token"]);

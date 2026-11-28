@@ -16,28 +16,56 @@ use ol_services::updates::release_keys::RELEASE_KEYS;
 
 use crate::spawn;
 
-pub const SIGN_USAGE: &str = "usage: cargo xtask sign-manifest --installer <setup.exe> --manifest <latest.yml> --key <primary key file> [--openssl <path>]";
+pub const SIGN_USAGE: &str = "usage: cargo xtask sign-manifest --installer <setup.exe> --manifest <latest.yml> --built-sha512 <base64> --key <primary key file> --openssl <full path of openssl.exe>";
 pub const VERIFY_USAGE: &str =
     "usage: cargo xtask verify-manifest --installer <setup.exe> --manifest <latest.yml>";
 const SIGNED_NAME: &str = "latest.signed.yml";
 const MISMATCH: &str =
     "latest.yml does not describe this installer: rebuild the release; do not sign it";
-const NO_OPENSSL: &str = "openssl was not found: name it with --openssl <path to openssl.exe>; Git for Windows ships one under its usr\\bin";
+const NO_OPENSSL: &str = "there is no openssl.exe at the path given to --openssl: name the openssl.exe of OpenSSL 3 or newer by its full path; a recent Git for Windows ships one under its usr\\bin";
+const PAYLOAD_SWAPPED: &str = "the payload file changed before openssl could read it: another program wrote to the scratch folder; nothing was signed";
 
-pub fn sign_command(args: &[String]) -> Result<()> {
+#[derive(Debug)]
+pub struct SignOptions {
+    pub installer: PathBuf,
+    pub manifest: PathBuf,
+    pub built_sha512: String,
+    pub key: PathBuf,
+    pub openssl: PathBuf,
+}
+
+pub fn sign_options(args: &[String]) -> Result<SignOptions> {
     let options = options(
         args,
-        &["--installer", "--manifest", "--key"],
-        &["--openssl"],
+        &[
+            "--installer",
+            "--manifest",
+            "--built-sha512",
+            "--key",
+            "--openssl",
+        ],
+        &[],
         SIGN_USAGE,
     )?;
-    let openssl = PathBuf::from(options.get("--openssl").map_or("openssl", String::as_str));
-    let key = PathBuf::from(&options["--key"]);
+    let openssl = PathBuf::from(&options["--openssl"]);
+    openssl_program(&openssl)?;
+    Ok(SignOptions {
+        installer: PathBuf::from(&options["--installer"]),
+        manifest: PathBuf::from(&options["--manifest"]),
+        built_sha512: options["--built-sha512"].trim().to_owned(),
+        key: PathBuf::from(&options["--key"]),
+        openssl,
+    })
+}
+
+pub fn sign_command(args: &[String]) -> Result<()> {
+    let options = sign_options(args)?;
     let signed = sign_manifest(
-        Path::new(&options["--installer"]),
-        Path::new(&options["--manifest"]),
+        &options.installer,
+        &options.manifest,
+        &options.built_sha512,
         RELEASE_KEYS,
-        |payload| openssl_sign(&openssl, &key, payload),
+        |payload| openssl_sign(&options.openssl, &options.key, payload),
     )?;
     println!(
         "signed by key {}: wrote {}",
@@ -101,20 +129,24 @@ pub struct Signed {
 pub fn sign_manifest(
     installer: &Path,
     manifest: &Path,
+    built_sha512: &str,
     keys: &[ReleaseKey<'_>],
     sign: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
 ) -> Result<Signed> {
     let out = output_path(manifest)?;
     let measured = measure(installer)?;
+    if measured.sha512 != built_sha512 {
+        bail!(
+            "this is not the installer the build made: it hashes to SHA-512 {}, and the build's log printed {built_sha512}; do not sign it",
+            measured.sha512
+        );
+    }
     let unsigned = prepare(read_text(manifest)?, &measured, keys)?;
     println!("About to sign:");
     println!("  Version  {}", unsigned.version);
     println!("  File     {}", unsigned.file.url);
     println!("  Size     {} bytes", unsigned.file.size);
-    println!(
-        "  SHA-512  {}...",
-        unsigned.file.sha512.get(..24).unwrap_or_default()
-    );
+    println!("  SHA-512  {}", unsigned.file.sha512);
     let signature = sign(canonical_payload(&unsigned.version, &unsigned.file).as_bytes())?;
     let (text, verified) = attribute(&unsigned.text, &signature, keys)?;
     write_beside(&out, &text)?;
@@ -323,28 +355,57 @@ pub fn openssl_major(version: &str) -> Option<u32> {
         .ok()
 }
 
-pub fn openssl_3(openssl: &Path) -> Result<()> {
+pub fn openssl_program(openssl: &Path) -> Result<()> {
+    if !openssl.is_absolute() {
+        bail!(
+            "--openssl is {}: give the full path of openssl.exe, like C:\\Program Files\\Git\\usr\\bin\\openssl.exe; a bare name or a relative path could start another program, from this tool's own folder before PATH",
+            openssl.display()
+        );
+    }
+    if !openssl.is_file() {
+        bail!("{NO_OPENSSL}");
+    }
+    Ok(())
+}
+
+pub fn openssl_3(openssl: &Path) -> Result<String> {
+    openssl_program(openssl)?;
     let output = spawn::command(openssl)
         .arg("version")
         .output()
         .map_err(|_| anyhow!("{NO_OPENSSL}"))?;
-    let version = String::from_utf8_lossy(&output.stdout);
+    let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     match openssl_major(&version) {
-        Some(major) if major >= 3 && output.status.success() => Ok(()),
+        Some(major) if major >= 3 && output.status.success() => Ok(version),
         _ => bail!(
-            "{} is `{}`; signing an Ed25519 key needs OpenSSL 3.0 or newer (a recent Git for Windows ships one under its usr\\bin)",
-            openssl.display(),
-            version.trim()
+            "{} is `{version}`; signing an Ed25519 key needs OpenSSL 3.0 or newer (a recent Git for Windows ships one under its usr\\bin)",
+            openssl.display()
         ),
     }
 }
 
+pub fn held_payload(path: &Path, payload: &[u8]) -> Result<File> {
+    let mut held = open_held(path).with_context(|| format!("could not hold {}", path.display()))?;
+    let mut read = Vec::new();
+    (&mut held)
+        .take(payload.len() as u64 + 1)
+        .read_to_end(&mut read)
+        .with_context(|| format!("could not read {}", path.display()))?;
+    if read != payload {
+        bail!("{PAYLOAD_SWAPPED}");
+    }
+    Ok(held)
+}
+
 pub fn openssl_sign(openssl: &Path, key: &Path, payload: &[u8]) -> Result<Vec<u8>> {
-    openssl_3(openssl)?;
+    let version = openssl_3(openssl)?;
+    println!("openssl  {}", openssl.display());
+    println!("         reports {version}");
     let scratch = Scratch::new()?;
     let payload_path = scratch.0.join("payload");
     let signature_path = scratch.0.join("signature");
     fs::write(&payload_path, payload)?;
+    let held = held_payload(&payload_path, payload)?;
     println!("openssl asks for the key's passphrase now.");
     let status = spawn::command(openssl)
         .args(["pkeyutl", "-sign", "-inkey"])
@@ -356,6 +417,7 @@ pub fn openssl_sign(openssl: &Path, key: &Path, payload: &[u8]) -> Result<Vec<u8
         .arg(&signature_path)
         .status()
         .map_err(|_| anyhow!("{NO_OPENSSL}"))?;
+    drop(held);
     if !status.success() {
         bail!(
             "openssl could not sign ({status}): a wrong passphrase, or not an Ed25519 key file; nothing was written"

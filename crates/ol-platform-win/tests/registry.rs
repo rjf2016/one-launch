@@ -1,11 +1,11 @@
 // The real registry port, on a scratch key under HKCU\Software\OneLaunchRsTest that each test makes and deletes, whatever happens. No launcher's key is read or written.
 
-use ol_platform_api::{Hive, RegistryReader, RegistryWriter, contract};
+use ol_platform_api::{Hive, RegistryKind, RegistryReader, RegistryWriter, contract};
 use ol_platform_win::registry::WindowsRegistry;
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, KEY_WOW64_64KEY, REG_MULTI_SZ, REG_OPTION_NON_VOLATILE,
-    REG_QWORD, REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyExW, RegDeleteTreeW,
-    RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, KEY_WOW64_64KEY, REG_BINARY, REG_DWORD, REG_EXPAND_SZ,
+    REG_MULTI_SZ, REG_OPTION_NON_VOLATILE, REG_QWORD, REG_SZ, RegCloseKey, RegCreateKeyExW,
+    RegDeleteKeyExW, RegDeleteTreeW, RegSetValueExW,
 };
 use windows::core::PCWSTR;
 
@@ -180,4 +180,49 @@ fn nothing_is_written_under_hklm() {
             "One Launch writes nothing under HKLM"
         );
     }
+}
+
+#[test]
+fn a_value_of_a_kind_the_typed_reads_pass_over_is_told_from_one_that_is_not_there() {
+    let scratch = ScratchKey::new();
+    let utf16 =
+        |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    scratch.plant("Multi", REG_MULTI_SZ, &utf16("a\0b\0\0"));
+    scratch.plant("Wide", REG_QWORD, &7_u64.to_le_bytes());
+    scratch.plant("Expand", REG_EXPAND_SZ, &utf16("%x%\0"));
+    scratch.plant("Short", REG_DWORD, &[1, 0]);
+    scratch.plant("Long", REG_DWORD, &[1, 0, 0, 0, 0, 0, 0, 0]);
+    scratch.plant("Text", REG_SZ, &utf16("x\0"));
+    scratch.plant("Number", REG_DWORD, &1_u32.to_le_bytes());
+    scratch.plant("Bytes", REG_BINARY, &[]);
+    for (name, kind) in [
+        ("Multi", Some(RegistryKind::Other)),
+        ("Wide", Some(RegistryKind::Other)),
+        ("Expand", Some(RegistryKind::Other)),
+        ("Short", Some(RegistryKind::Other)),
+        ("Long", Some(RegistryKind::Other)),
+        ("text", Some(RegistryKind::Text)),
+        ("Number", Some(RegistryKind::Dword)),
+        ("Bytes", Some(RegistryKind::Binary)),
+        ("Missing", None),
+    ] {
+        assert_eq!(
+            WindowsRegistry
+                .kind_of(Hive::Hkcu, &scratch.0, name)
+                .unwrap(),
+            kind,
+            "{name}"
+        );
+    }
+    assert_eq!(
+        WindowsRegistry
+            .get_dword(Hive::Hkcu, &scratch.0, "Short")
+            .unwrap(),
+        None
+    );
+    assert!(
+        WindowsRegistry
+            .kind_of(Hive::Hkcu, &scratch.0, "A\0B")
+            .is_err()
+    );
 }

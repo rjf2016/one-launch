@@ -351,7 +351,7 @@ impl Switch<'_> {
             unowned,
         )
         .map_err(|error| Thrown::Failed(error.to_string()))?;
-        self.sink.backup(&taken.id);
+        self.sink.backup(&taken.id).map_err(Thrown::Failed)?;
         self.backup_id = Some(taken.id);
         self.mark(STEP.backup, JobStepStatus::Done, taken.path);
         Ok(())

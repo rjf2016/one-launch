@@ -4,8 +4,9 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use ol_adapters::AdapterError;
+use ol_adapters::files::{MAX_VDF_BYTES, read_launcher_bytes};
 use ol_adapters::steam::{
-    AccountRef, HKCU_KEY, STEP, SteamAdapter, close_message, minutes, plural, seconds,
+    AccountRef, HKCU_KEY, NOT_UTF8, STEP, SteamAdapter, close_message, minutes, plural, seconds,
 };
 use ol_formats::steam::login_log::{SignInCause, SignInOutcome};
 use ol_formats::steam::loginusers::{
@@ -44,6 +45,9 @@ pub fn restore_backup(
             "Close Steam before restoring: Steam rewrites loginusers.vdf when it exits, which would undo the restore."
                 .to_owned(),
         )));
+    }
+    if let Some(unclear) = steam.unclear_registry().map_err(&adapter)? {
+        return Err(adapter(AdapterError::SwitchBlocked(unclear)));
     }
     let registry = &platform.registry;
     let auto_login_user = registry
@@ -232,6 +236,9 @@ impl Switch<'_> {
     // The registry values are read here, beside the file's copy: Steam can change them as it exits.
     fn take_snapshot(&mut self) -> Result<(), Thrown> {
         self.mark(STEP.backup, JobStepStatus::Running, "");
+        if let Some(unclear) = self.steam.unclear_registry()? {
+            return Err(Thrown::Failed(unclear));
+        }
         let registry = &self.platform.registry;
         let auto_login_user = registry.get_string(Hive::Hkcu, HKCU_KEY, AUTO_LOGIN_USER)?;
         let remember = registry.get_dword(Hive::Hkcu, HKCU_KEY, REMEMBER_PASSWORD)?;
@@ -256,13 +263,14 @@ impl Switch<'_> {
     }
 
     // The journal hears of the snapshot only at the first write, so a switch that writes nothing leaves nothing to recover.
-    fn before_write(&mut self) {
+    fn before_write(&mut self) -> Result<(), Thrown> {
         if !self.modified
             && let Some(id) = &self.backup_id
         {
-            self.sink.backup(id);
+            self.sink.backup(id).map_err(Thrown::Failed)?;
         }
         self.modified = true;
+        Ok(())
     }
 
     fn wait_for_process(&mut self) -> Result<(), Thrown> {
@@ -513,10 +521,18 @@ impl Switch<'_> {
             return Ok(());
         }
         let signed_in = self.active_user()?.map(i128::from);
-        let Some(users) = self
-            .platform
-            .files
-            .read(&self.login_users_path)
+        let read = read_launcher_bytes(
+            self.platform.files.as_ref(),
+            &self.login_users_path,
+            MAX_VDF_BYTES,
+        );
+        if let Err(AdapterError::LauncherFile { .. }) = read {
+            return Err(Thrown::Failed(
+                "Steam signed in, but One Launch could not check as which account: loginusers.vdf is too large."
+                    .to_owned(),
+            ));
+        }
+        let Some(users) = read
             .ok()
             .and_then(|bytes| parse_login_users(&String::from_utf8_lossy(&bytes)).ok())
         else {
@@ -559,14 +575,15 @@ impl Switch<'_> {
             self.take_snapshot()?;
 
             // Read afresh: Steam has just exited and may have rewritten the file.
-            let bytes = self
-                .platform
-                .files
-                .read(&self.login_users_path)
+            let bytes = read_launcher_bytes(
+                self.platform.files.as_ref(),
+                &self.login_users_path,
+                MAX_VDF_BYTES,
+            )?;
+            let text =
+                std::str::from_utf8(&bytes).map_err(|_| Thrown::Failed(NOT_UTF8.to_owned()))?;
+            let rewrite = plan_auto_login_rewrite(text, &target.steam_id64)
                 .map_err(|error| Thrown::Failed(error.to_string()))?;
-            let rewrite =
-                plan_auto_login_rewrite(&String::from_utf8_lossy(&bytes), &target.steam_id64)
-                    .map_err(|error| Thrown::Failed(error.to_string()))?;
             self.mark(STEP.file, JobStepStatus::Running, "");
             if !marks_only(&rewrite.text, &target.steam_id64) {
                 return Err(Thrown::Failed(UNWRITABLE_LAYOUT.to_owned()));
@@ -578,7 +595,7 @@ impl Switch<'_> {
                     "Already marked as most recent.",
                 );
             } else {
-                self.before_write();
+                self.before_write()?;
                 write_login_users(
                     self.platform.files.as_ref(),
                     &self.login_users_path,
@@ -604,7 +621,7 @@ impl Switch<'_> {
                     format!("AutoLoginUser is already {name}."),
                 );
             } else {
-                self.before_write();
+                self.before_write()?;
                 set_auto_login_user(self.platform.registry.as_ref(), name)?;
                 self.mark(
                     STEP.registry_user,
@@ -625,7 +642,7 @@ impl Switch<'_> {
                     "RememberPassword is already 1.",
                 );
             } else {
-                self.before_write();
+                self.before_write()?;
                 set_remember_password(self.platform.registry.as_ref())?;
                 self.mark(
                     STEP.registry_remember,
@@ -957,4 +974,119 @@ pub fn run_switch(
         ready_at: None,
         started_with_game: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use ol_adapters::steam::{SteamConfig, Timing};
+    use ol_testkit::{Scratch, oracle};
+    use ol_vault::{FakeVault, Secret};
+    use time::macros::datetime;
+
+    use super::*;
+
+    struct Unwatched;
+
+    impl SwitchSink for Unwatched {
+        fn progress(&mut self, _: &[JobStep]) {}
+
+        fn backup(&mut self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn attention(&mut self, _: Option<&LaunchAttention>) {}
+
+        fn password(&mut self) -> Result<Option<Secret>, String> {
+            Ok(Some(Secret::new("pw-new".to_owned())))
+        }
+    }
+
+    #[test]
+    fn a_sign_in_whose_account_cannot_be_read_back_is_not_reported_as_done() {
+        let scratch = Scratch::new("steam-verify-oversized");
+        let launchers_dir = scratch.join("launchers");
+        let data_dir = scratch.join("data");
+        fs::create_dir_all(&data_dir).unwrap();
+        ol_sim::lay_down(
+            &oracle("fixtures/dev-only/fake-launchers/all-four"),
+            &oracle("fixtures/launchers"),
+            &launchers_dir,
+        )
+        .unwrap();
+        let fake = ol_sim::materialize(
+            &launchers_dir,
+            &data_dir,
+            datetime!(2026-11-06 16:46:23 UTC),
+        )
+        .unwrap();
+        let login_users = launchers_dir
+            .join("steam")
+            .join("config")
+            .join("loginusers.vdf");
+        let grown = login_users.clone();
+        fake.processes.on_start(move |exe, args| {
+            if exe.to_lowercase().ends_with("steam.exe") && args.iter().any(|arg| arg == "-login") {
+                let mut text = fs::read(&grown).unwrap();
+                text.resize(text.len() + 2 * 1024 * 1024, b'\n');
+                fs::write(&grown, text).unwrap();
+            }
+        });
+        let config = SteamConfig {
+            chosen_dir: None,
+            default_dir: fake.steam_default_dir.clone(),
+            auto_login: true,
+            backups_to_keep: 5,
+            backups_dir: data_dir.join("backups").to_string_lossy().into_owned(),
+            timing: Timing::with(&fake.steam_timing),
+        };
+        let steam = SteamAdapter::new(&fake.platform, &config);
+        let backups = BackupService::new(
+            &data_dir,
+            5,
+            fake.platform.files.as_ref(),
+            fake.platform.clock.as_ref(),
+            &FakeVault,
+        );
+        let account = AccountRef {
+            id: Some("account-new".to_owned()),
+            display_name: "Persona New".to_owned(),
+            login: "user_new".to_owned(),
+            launcher_uid: None,
+            has_secret: true,
+        };
+        let cancel = CancelToken::new();
+        let log = Log::off();
+        let options = SwitchOptions {
+            confirm_close: true,
+            cancel: &cancel,
+            game: None,
+            log: &log,
+        };
+
+        let switched = run_switch(
+            &steam,
+            &fake.platform,
+            &backups,
+            &account,
+            &options,
+            &mut Unwatched,
+        )
+        .unwrap();
+        assert!(
+            fs::metadata(&login_users).unwrap().len() > MAX_VDF_BYTES,
+            "the file grew after the plan"
+        );
+        assert!(
+            !switched.ok,
+            "the switch passed without knowing who signed in"
+        );
+        assert_eq!(
+            switched.error.as_deref(),
+            Some(
+                "Steam signed in, but One Launch could not check as which account: loginusers.vdf is too large."
+            )
+        );
+    }
 }

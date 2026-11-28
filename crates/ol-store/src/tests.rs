@@ -140,6 +140,7 @@ fn a_new_file_gets_the_whole_schema_and_the_pragmas() {
     assert_eq!(pragma("foreign_keys"), Value::Integer(1));
     assert_eq!(pragma("busy_timeout"), Value::Integer(5_000));
     assert_eq!(pragma("temp_store"), Value::Integer(2));
+    assert_eq!(pragma("secure_delete"), Value::Integer(1));
     assert_eq!(store.row_counts().unwrap(), Default::default());
     drop(store);
 
@@ -1374,4 +1375,64 @@ fn an_artwork_row_and_a_recorded_miss_are_written_and_removed_each_alone() {
     assert_eq!(store.artwork_row(fortnite).unwrap(), None);
     assert_eq!(store.artwork_game_ids().unwrap().len(), 6);
     assert_eq!(rows(&store.conn, "SELECT * FROM games ORDER BY id"), games);
+}
+
+// Any 16 bytes of the value in a row count: a shorter cell written into the freed space leaves the rest of the old one.
+fn holds(bytes: &[u8], marker: &[u8]) -> bool {
+    marker
+        .windows(16)
+        .any(|part| bytes.windows(part.len()).any(|window| window == part))
+}
+
+// Whether the database holds `marker` once the store that changed it is closed. A clean close folds the write-ahead log in and removes it.
+fn left_on_disk(marker: &[u8], change: impl FnOnce(&Store, &str)) -> bool {
+    let scratch = Scratch::new("store");
+    let file = database_path(scratch.path());
+    let (store, _) = Store::open(&file).unwrap();
+    change(&store, "2026-11-28T10:00:00.000Z");
+    drop(store);
+    let mut wal = file.as_os_str().to_owned();
+    wal.push("-wal");
+    assert!(!PathBuf::from(wal).exists(), "the write-ahead log is left");
+    holds(&fs::read(&file).unwrap(), marker)
+}
+
+#[test]
+fn a_deleted_sealed_value_leaves_no_bytes_in_the_file() {
+    let deleted = b"v10-placeholder-sealed-value-that-was-deleted";
+    let left = left_on_disk(deleted, |store, at| {
+        let sealed = Ciphertext::new(deleted.to_vec());
+        store
+            .put_secret(SecretKey::DiagnosticsRoundtrip, &sealed, at)
+            .unwrap();
+        let other = Ciphertext::new(b"v10-another-placeholder".to_vec());
+        store
+            .put_secret(SecretKey::SteamGridDbApiKey, &other, at)
+            .unwrap();
+        assert!(
+            store
+                .delete_secret(SecretKey::DiagnosticsRoundtrip)
+                .unwrap()
+        );
+    });
+    assert!(!left, "a deleted sealed value is still in the database");
+}
+
+#[test]
+fn a_sealed_value_written_over_leaves_no_bytes_in_the_file() {
+    let replaced = b"v10-placeholder-sealed-value-that-was-written-over";
+    let left = left_on_disk(replaced, |store, at| {
+        let sealed = Ciphertext::new(replaced.to_vec());
+        store
+            .put_secret(SecretKey::SteamGridDbApiKey, &sealed, at)
+            .unwrap();
+        let shorter = Ciphertext::new(b"v10-short".to_vec());
+        store
+            .put_secret(SecretKey::SteamGridDbApiKey, &shorter, at)
+            .unwrap();
+    });
+    assert!(
+        !left,
+        "a sealed value written over is still in the database"
+    );
 }

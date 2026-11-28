@@ -46,7 +46,7 @@ pub fn updater_pending_folder() -> Option<PathBuf> {
     known_folder(&FOLDERID_LocalAppData).map(|local| local.join(UPDATER_FOLDER).join("pending"))
 }
 
-fn known_folder(id: &GUID) -> Option<PathBuf> {
+pub(crate) fn known_folder(id: &GUID) -> Option<PathBuf> {
     let found = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
     let folder = OsString::from_wide(unsafe { found.as_wide() });
     unsafe { CoTaskMemFree(Some(found.as_ptr().cast_const().cast())) };

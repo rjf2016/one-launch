@@ -276,9 +276,13 @@ fn the_signed_copy_goes_beside_the_input_and_never_over_it() {
     let key = TestKey::new(1);
     let (installer, manifest) = release(&dir, "1.2.3");
     let before = fs::read(&manifest).unwrap();
-    let signed = sign_manifest(&installer, &manifest, &[key.release_key()], |payload| {
-        Ok(key.sign(payload))
-    })
+    let signed = sign_manifest(
+        &installer,
+        &manifest,
+        &sha512_of_file(&installer).unwrap(),
+        &[key.release_key()],
+        |payload| Ok(key.sign(payload)),
+    )
     .unwrap();
     assert_eq!(signed.path, dir.join("latest.signed.yml"));
     assert_eq!(fs::read(&manifest).unwrap(), before);
@@ -302,9 +306,13 @@ fn a_signed_copy_that_is_a_hard_link_to_the_input_leaves_the_input_unsigned() {
     let (installer, manifest) = release(&dir, "1.2.3");
     let before = fs::read(&manifest).unwrap();
     fs::hard_link(&manifest, dir.join("latest.signed.yml")).unwrap();
-    let signed = sign_manifest(&installer, &manifest, &[key.release_key()], |payload| {
-        Ok(key.sign(payload))
-    })
+    let signed = sign_manifest(
+        &installer,
+        &manifest,
+        &sha512_of_file(&installer).unwrap(),
+        &[key.release_key()],
+        |payload| Ok(key.sign(payload)),
+    )
     .unwrap();
     assert_eq!(fs::read(&manifest).unwrap(), before);
     assert_eq!(
@@ -330,9 +338,13 @@ fn a_partial_copy_an_earlier_run_left_is_not_left_behind() {
         b"left by an earlier run",
     )
     .unwrap();
-    sign_manifest(&installer, &manifest, &[key.release_key()], |payload| {
-        Ok(key.sign(payload))
-    })
+    sign_manifest(
+        &installer,
+        &manifest,
+        &sha512_of_file(&installer).unwrap(),
+        &[key.release_key()],
+        |payload| Ok(key.sign(payload)),
+    )
     .unwrap();
     assert!(!dir.join("latest.signed.yml.partial").exists());
     fs::remove_dir_all(&dir).unwrap();
@@ -343,9 +355,13 @@ fn a_refused_signature_writes_nothing() {
     let dir = scratch("refused");
     let (trusted, stranger) = (TestKey::new(1), TestKey::new(3));
     let (installer, manifest) = release(&dir, "1.2.3");
-    let result = sign_manifest(&installer, &manifest, &[trusted.release_key()], |payload| {
-        Ok(stranger.sign(payload))
-    });
+    let result = sign_manifest(
+        &installer,
+        &manifest,
+        &sha512_of_file(&installer).unwrap(),
+        &[trusted.release_key()],
+        |payload| Ok(stranger.sign(payload)),
+    );
     assert!(refusal(result).starts_with("the signature was not made by a key this app trusts"));
     assert!(!dir.join("latest.signed.yml").exists());
     fs::remove_dir_all(&dir).unwrap();
@@ -357,9 +373,13 @@ fn verify_accepts_what_sign_wrote_and_refuses_one_changed_byte() {
     let (other, key) = (TestKey::new(1), TestKey::new(2));
     let trusted = [other.release_key(), key.release_key()];
     let (installer, manifest) = release(&dir, "1.2.3");
-    let signed = sign_manifest(&installer, &manifest, &trusted, |payload| {
-        Ok(key.sign(payload))
-    })
+    let signed = sign_manifest(
+        &installer,
+        &manifest,
+        &sha512_of_file(&installer).unwrap(),
+        &trusted,
+        |payload| Ok(key.sign(payload)),
+    )
     .unwrap();
     let verified = verify(&installer, &signed.path, &trusted).unwrap();
     assert_eq!(
@@ -466,6 +486,176 @@ fn options_take_both_spellings_and_refuse_the_rest() {
     }
 }
 
+fn args(list: &[&str]) -> Vec<String> {
+    list.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
+#[test]
+fn an_installer_other_than_the_one_the_build_made_is_refused_before_signing() {
+    let dir = scratch("not-built");
+    let key = TestKey::new(1);
+    let (installer, manifest) = release(&dir, "1.2.3");
+    let built = sha512_of_file(&installer).unwrap();
+    let other = STANDARD.encode([7_u8; 64]);
+    let signed = std::cell::Cell::new(false);
+    let result = sign_manifest(
+        &installer,
+        &manifest,
+        &other,
+        &[key.release_key()],
+        |payload| {
+            signed.set(true);
+            Ok(key.sign(payload))
+        },
+    );
+    assert_eq!(
+        refusal(result),
+        format!(
+            "this is not the installer the build made: it hashes to SHA-512 {built}, and the build's log printed {other}; do not sign it"
+        )
+    );
+    assert!(!signed.get());
+    assert!(!dir.join("latest.signed.yml").exists());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_build_line_carries_the_value_sign_manifest_takes() {
+    let dir = scratch("built-line");
+    let (installer, manifest) = release(&dir, "1.2.3");
+    let file = measure(&installer).unwrap();
+    let line = feed::built_line(&file.url, file.size, &file.sha512);
+    assert_eq!(
+        line,
+        format!(
+            "Built installer: {}, {} bytes, SHA-512 {} (give this SHA-512 to sign-manifest as --built-sha512)",
+            file.url, file.size, file.sha512
+        )
+    );
+    assert!(
+        fs::read_to_string(&manifest)
+            .unwrap()
+            .contains(&file.sha512)
+    );
+    let key = TestKey::new(1);
+    sign_manifest(
+        &installer,
+        &manifest,
+        &file.sha512,
+        &[key.release_key()],
+        |payload| Ok(key.sign(payload)),
+    )
+    .unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn sign_takes_every_argument_and_an_openssl_by_its_full_path_alone() {
+    let dir = scratch("sign-options");
+    let openssl = dir.join("openssl.exe");
+    fs::write(&openssl, b"stand-in").unwrap();
+    let openssl_arg = openssl.display().to_string();
+    let all = [
+        "--installer",
+        "a.exe",
+        "--manifest",
+        "b.yml",
+        "--key",
+        "k.pem",
+        "--openssl",
+        openssl_arg.as_str(),
+        "--built-sha512",
+        "c2hh",
+    ];
+    let found = sign_options(&args(&all)).unwrap();
+    assert_eq!(found.openssl, openssl);
+    assert_eq!(found.built_sha512, "c2hh");
+    assert_eq!(found.key, Path::new("k.pem"));
+    for missing in ["--openssl", "--built-sha512", "--key"] {
+        let at = all.iter().position(|arg| *arg == missing).unwrap();
+        let without: Vec<&str> = all
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != at && *index != at + 1)
+            .map(|(_, arg)| *arg)
+            .collect();
+        assert_eq!(refusal(sign_options(&args(&without))), SIGN_USAGE);
+    }
+    for bare in [
+        "openssl",
+        "openssl.exe",
+        "bin\\openssl.exe",
+        "\\bin\\openssl.exe",
+    ] {
+        let mut given = all;
+        given[7] = bare;
+        assert!(
+            refusal(sign_options(&args(&given))).starts_with(&format!(
+                "--openssl is {bare}: give the full path of openssl.exe"
+            )),
+            "{bare}"
+        );
+        assert!(refusal(openssl_3(Path::new(bare))).starts_with("--openssl is "));
+    }
+    let missing = dir.join("missing").join("openssl.exe");
+    let missing_arg = missing.display().to_string();
+    let mut given = all;
+    given[7] = missing_arg.as_str();
+    assert_eq!(refusal(sign_options(&args(&given))), NO_OPENSSL);
+    given[7] = dir.to_str().unwrap();
+    assert_eq!(refusal(sign_options(&args(&given))), NO_OPENSSL);
+    assert!(SIGN_USAGE.contains("--openssl <full path of openssl.exe>"));
+    assert!(SIGN_USAGE.contains("--built-sha512 <base64>"));
+    assert!(!SIGN_USAGE.contains('['));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_held_payload_can_be_read_and_not_written_removed_or_renamed() {
+    let dir = scratch("held");
+    let path = dir.join("payload");
+    fs::write(&path, b"the payload").unwrap();
+    let held = held_payload(&path, b"the payload").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"the payload");
+    assert!(fs::OpenOptions::new().write(true).open(&path).is_err());
+    assert!(fs::write(&path, b"another payload").is_err());
+    assert!(fs::remove_file(&path).is_err());
+    assert!(fs::rename(&path, dir.join("moved")).is_err());
+    assert!(fs::rename(&dir, dir.with_extension("moved")).is_err());
+    drop(held);
+    fs::write(&path, b"another payload").unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_payload_swapped_before_the_hold_is_refused() {
+    let dir = scratch("swapped");
+    let path = dir.join("payload");
+    for swapped in [
+        &b"another payload"[..],
+        b"the payload and more",
+        b"the payloa",
+        b"",
+    ] {
+        fs::write(&path, swapped).unwrap();
+        assert_eq!(
+            refusal(held_payload(&path, b"the payload")),
+            PAYLOAD_SWAPPED
+        );
+    }
+    fs::remove_file(&path).unwrap();
+    assert!(refusal(held_payload(&path, b"the payload")).starts_with("could not hold "));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+fn openssl_3_on_path() -> Option<PathBuf> {
+    let path = spawn::env("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("openssl.exe"))
+        .filter(|candidate| candidate.is_absolute())
+        .find(|candidate| openssl_3(candidate).is_ok())
+}
+
 fn round_trip_may_be_skipped(github_actions: Option<&str>) -> bool {
     github_actions != Some("true")
 }
@@ -480,15 +670,16 @@ fn the_openssl_round_trip_is_skipped_on_a_pc_and_never_on_a_github_runner() {
 
 #[test]
 fn a_real_openssl_signs_what_the_app_accepts() {
-    let openssl = Path::new("openssl");
-    if let Err(error) = openssl_3(openssl) {
+    let Some(found) = openssl_3_on_path() else {
         assert!(
             round_trip_may_be_skipped(spawn::env("GITHUB_ACTIONS").as_deref()),
-            "{error:#}: a GitHub runner must sign with OpenSSL 3 or newer, and this one cannot"
+            "a GitHub runner must sign with OpenSSL 3 or newer, and none is on its PATH"
         );
-        println!("{error:#}: the end-to-end signing test did not run");
+        println!("no OpenSSL 3 or newer on PATH: the end-to-end signing test did not run");
         return;
-    }
+    };
+    println!("the end-to-end signing test runs {}", found.display());
+    let openssl = found.as_path();
     let dir = scratch("openssl");
     let key = dir.join("test-signing.key");
     let public = dir.join("test-signing-public.der");
@@ -519,7 +710,8 @@ fn a_real_openssl_signs_what_the_app_accepts() {
         },
     ];
     let (installer, manifest) = release(&dir, "1.2.3");
-    let signed = sign_manifest(&installer, &manifest, &trusted, |payload| {
+    let built = sha512_of_file(&installer).unwrap();
+    let signed = sign_manifest(&installer, &manifest, &built, &trusted, |payload| {
         openssl_sign(openssl, &key, payload)
     })
     .unwrap();

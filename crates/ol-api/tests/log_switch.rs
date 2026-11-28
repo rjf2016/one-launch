@@ -601,13 +601,16 @@ fn a_whole_run_on_each_launcher_leaves_no_secret_in_the_log() {
         .join("held.txt");
     let open_elsewhere = hold(&held, 0);
     block_on(backend.set_setting(SettingKey::BackupsKeep, "1".to_owned())).unwrap();
-    fs::create_dir_all(data.join("switch.json")).unwrap();
     let job = run.play(LauncherId::Steam, "user_3", true).unwrap();
     assert!(job.backup_id.is_some(), "{:?}", job.state);
+    drop(open_elsewhere);
+    // A journal that cannot be written stops the switch before it changes anything.
+    fs::create_dir_all(data.join("switch.json")).unwrap();
+    let job = run.play(LauncherId::Steam, "user_3", true).unwrap();
+    assert!(job.state == JobState::Failed && job.backup_id.is_none());
     for left in ["switch.json", "switch.json.unreadable"] {
         let _ = fs::remove_dir_all(data.join(left));
     }
-    drop(open_elsewhere);
 
     let steam_exe = launch_dir(&scratch).join("steam").join("steam.exe");
     block_on(backend.locate_launcher(LauncherId::Steam, steam_exe.to_str().unwrap())).unwrap();

@@ -576,6 +576,18 @@ impl<'a> BattlenetAdapter<'a> {
     }
 
     // The binary values under UnifiedAuth. A value of another kind is not a token.
+    // Why writing a token under this name would lose what is there: a value of another type.
+    pub fn unclear_token(&self, name: &str) -> Result<Option<String>, AdapterError> {
+        let registry: &dyn ol_platform_api::RegistryReader = self.platform.registry.as_ref();
+        crate::unclear_value(
+            registry,
+            Hive::Hkcu,
+            UNIFIED_AUTH_KEY,
+            name,
+            ol_platform_api::RegistryKind::Binary,
+        )
+    }
+
     pub fn read_tokens(&self) -> Result<Vec<TokenValue>, AdapterError> {
         let values = self
             .platform

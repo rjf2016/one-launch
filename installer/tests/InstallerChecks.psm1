@@ -1,4 +1,4 @@
-if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') {
+if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or [Environment]::UserName -cne 'runneradmin') {
     throw 'InstallerChecks.psm1 runs installers, uninstallers and the app and writes the registry: it loads on a GitHub-hosted runner only, and this is not one.'
 }
 

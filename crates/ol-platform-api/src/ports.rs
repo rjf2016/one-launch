@@ -49,6 +49,15 @@ pub struct RegistryNamedValue {
     pub data: RegistryData,
 }
 
+// A value's type, as far as a switch needs to know it: a REG_SZ, a REG_DWORD of four bytes, a REG_BINARY, or anything else, such as a REG_EXPAND_SZ, a REG_MULTI_SZ or a REG_DWORD of another length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegistryKind {
+    Text,
+    Dword,
+    Binary,
+    Other,
+}
+
 pub trait RegistryReader: Send + Sync {
     fn get_string(
         &self,
@@ -62,6 +71,18 @@ pub trait RegistryReader: Send + Sync {
     // The keys below `key`, at any depth, with a text value that holds `text` in any case, each by its path below `key`. The whole tree is never listed: under Uninstall that takes seconds.
     fn keys_holding(&self, hive: Hive, key: &str, text: &str)
     -> Result<Vec<String>, RegistryError>;
+    // The type of one value, None when it is not there. The typed reads answer None for a value of another type too; this tells the two apart. A port that cannot tell refuses.
+    fn kind_of(
+        &self,
+        hive: Hive,
+        key: &str,
+        name: &str,
+    ) -> Result<Option<RegistryKind>, RegistryError> {
+        let _ = (hive, key, name);
+        Err(RegistryError(
+            "This registry port cannot tell what type a value is".to_owned(),
+        ))
+    }
 }
 
 // Only the switch pipeline is handed one of these.
@@ -157,6 +178,11 @@ pub trait FileReader: Send + Sync {
     fn read(&self, path: &str) -> io::Result<Vec<u8>>;
     // At most `length` bytes from `from` on.
     fn read_range(&self, path: &str, from: u64, length: u64) -> io::Result<Vec<u8>>;
+    // As `read_range`, of a plain file alone: a link or another reparse point at the path is not followed, and gives None. A port that cannot tell refuses.
+    fn read_plain_range(&self, path: &str, from: u64, length: u64) -> io::Result<Option<Vec<u8>>> {
+        let _ = (path, from, length);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
     // The names in a folder.
     fn list(&self, folder: &str) -> io::Result<Vec<String>>;
     // Where a folder really is, with links and substituted drives followed.
@@ -253,6 +279,8 @@ pub enum RiotLaunchError {
     ProductShape,
     #[error("the Riot Client has no lockfile to answer on")]
     NoLockfile,
+    #[error("the lockfile is not a plain file")]
+    LockfileNotPlain,
     #[error("the lockfile is not in the shape One Launch knows")]
     LockfileShape,
     #[error("the launch request did not reach the Riot Client ({0})")]
@@ -322,6 +350,14 @@ pub struct Platform {
     pub files: Arc<dyn Files>,
     pub shell: Arc<dyn Shell>,
     pub clock: Arc<dyn Clock>,
+}
+
+// The folders the launchers keep their files in, as Windows names them for this user: %APPDATA%, %LOCALAPPDATA% and %ProgramData%. Each is given; there is no default to fall back on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LauncherFolders {
+    pub app_data: String,
+    pub local_app_data: String,
+    pub program_data: String,
 }
 
 #[cfg(test)]

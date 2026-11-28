@@ -188,7 +188,7 @@ fn header(line: &str) -> Option<&str> {
 }
 
 // A problem names its line by number and never quotes it: the line may hold what the secret scan would mask.
-fn entries(manifest: &str) -> Vec<(usize, &str, &str)> {
+pub(super) fn entries(manifest: &str) -> Vec<(usize, &str, &str)> {
     let mut table = "";
     let mut entries = Vec::new();
     for (index, line) in manifest.lines().map(str::trim).enumerate() {

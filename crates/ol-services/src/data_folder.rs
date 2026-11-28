@@ -210,8 +210,16 @@ fn copy_into(folder: &Path, sources: &[(PathBuf, &str)]) -> io::Result<usize> {
     Ok(copied)
 }
 
-fn is_plain_folder(path: &Path) -> bool {
+// A junction or a link to a folder is not a directory here, so nothing of another folder is removed or written.
+pub(crate) fn is_plain_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+}
+
+pub(crate) fn is_plain_folder_or_missing(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata.is_dir(),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
 }
 
 fn plain(path: &Path, kind: fn(&fs::Metadata) -> bool) -> io::Result<bool> {

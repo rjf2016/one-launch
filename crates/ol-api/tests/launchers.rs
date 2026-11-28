@@ -13,7 +13,8 @@ use ol_api::launchers::{
     SteamTiming,
 };
 use ol_api::{ApiError, Backend, StartLaunch};
-use ol_model::{JobState, JobStepStatus, LaunchJob, LauncherId, SettingKey};
+use ol_model::{JobState, JobStepStatus, LaunchJob, LauncherId, SettingKey, Settings};
+use ol_platform_api::LauncherFolders;
 use ol_sim::FakeLaunchers;
 use ol_testkit::vectors::Vectors;
 use ol_testkit::{Scratch, oracle, snapshot};
@@ -211,6 +212,26 @@ fn without_launchers_nothing_is_scanned_and_every_launcher_command_says_so() {
         "NOT_IMPLEMENTED"
     );
     backend.shut_down();
+}
+
+#[test]
+fn the_launchers_on_this_pc_look_in_the_folders_they_are_given_and_in_no_guessed_one() {
+    let fakes = fakes(None);
+    let folders = LauncherFolders {
+        app_data: r"D:\Named\Roaming".to_owned(),
+        local_app_data: r"D:\Named\Local".to_owned(),
+        program_data: r"D:\Named\ProgramData".to_owned(),
+    };
+    let launchers = ol_api::launchers::on_this_pc(fakes.fake.platform.clone(), &folders);
+    let configs = launchers.configs(&Settings::default(), &fakes.scratch.join("data"));
+    assert_eq!(configs.epic.local_app_data, folders.local_app_data);
+    assert_eq!(configs.epic.program_data, folders.program_data);
+    assert_eq!(configs.battlenet.app_data, folders.app_data);
+    assert_eq!(configs.battlenet.local_app_data, folders.local_app_data);
+    assert_eq!(configs.battlenet.program_data, folders.program_data);
+    assert_eq!(configs.riot.local_app_data, folders.local_app_data);
+    assert_eq!(configs.riot.program_data, folders.program_data);
+    fakes.backend.shut_down();
 }
 
 #[test]
@@ -722,5 +743,325 @@ fn a_switch_the_last_run_did_not_finish_is_offered_and_put_back() {
     block_on(fakes.backend.dismiss_recovery()).unwrap();
     assert!(block_on(fakes.backend.recovery()).unwrap().is_none());
     assert!(!journal_file.exists());
+    fakes.backend.shut_down();
+}
+
+const NOT_UTF8: &str = "loginusers.vdf holds bytes that are not UTF-8 text; One Launch will not rewrite it. Start Steam by hand and close it, so that it writes the file again, then try again.";
+
+#[test]
+fn a_login_users_file_that_is_not_utf8_text_is_refused_before_steam_is_closed() {
+    let running = json!({ "knobs": { "steam": { "runningAs": "user_1" } } });
+    let fakes = fakes(Some(&running));
+    let login_users = fakes
+        .launchers_dir()
+        .join("steam")
+        .join("config")
+        .join("loginusers.vdf");
+    let mut bytes = fs::read(&login_users).unwrap();
+    let persona = b"Persona One";
+    let at = bytes
+        .windows(persona.len())
+        .position(|window| window == persona)
+        .unwrap();
+    bytes.insert(at + 1, 0xff);
+    fs::write(&login_users, &bytes).unwrap();
+    let account = fakes.account("user_3");
+
+    let preflight = block_on(fakes.backend.launch_preflight(&account, None)).unwrap();
+    assert_eq!(preflight.blocked.as_deref(), Some(NOT_UTF8));
+    assert!(!preflight.plan.executable);
+    let switch = StartLaunch {
+        account_id: account,
+        game_id: None,
+        confirm_close: true,
+    };
+    block_on(fakes.backend.start_launch(switch)).unwrap();
+    let job = fakes.finished();
+    assert_eq!(job.state, JobState::Failed);
+    assert_eq!(job.error, Some(format!("Steam: {NOT_UTF8}")));
+    assert!(job.backup_id.is_none());
+    assert!(
+        fakes.fake.log.snapshot().is_empty(),
+        "a refusal touches nothing"
+    );
+    assert_eq!(fs::read(&login_users).unwrap(), bytes);
+    fakes.backend.shut_down();
+}
+
+fn unclear_value(name: &str, kind: &str) -> String {
+    format!(
+        r"HKCU\Software\Valve\Steam\{name} is in the registry with a type other than {kind}. One Launch does not switch accounts or restore a snapshot while it is: it could not put the value back as it was."
+    )
+}
+
+#[test]
+fn a_steam_registry_value_of_another_type_refuses_the_switch_before_steam_is_closed() {
+    let running = json!({ "knobs": { "steam": { "runningAs": "user_1" } } });
+    for (name, kind) in [
+        ("AutoLoginUser", "REG_SZ"),
+        ("RememberPassword", "REG_DWORD"),
+    ] {
+        let fakes = fakes(Some(&running));
+        let path = format!(r"HKCU\Software\Valve\Steam\{name}");
+        fakes.fake.registry.seed_other_kind(&path);
+        let account = fakes.account("user_3");
+        let preflight = block_on(fakes.backend.launch_preflight(&account, None)).unwrap();
+        assert_eq!(
+            preflight.blocked.as_deref(),
+            Some(unclear_value(name, kind).as_str())
+        );
+        let switch = StartLaunch {
+            account_id: account,
+            game_id: None,
+            confirm_close: true,
+        };
+        block_on(fakes.backend.start_launch(switch)).unwrap();
+        let job = fakes.finished();
+        assert_eq!(job.state, JobState::Failed);
+        assert_eq!(
+            job.error,
+            Some(format!("Steam: {}", unclear_value(name, kind)))
+        );
+        assert!(
+            fakes.fake.log.snapshot().is_empty(),
+            "a refusal touches nothing"
+        );
+        assert_eq!(
+            ol_platform_api::RegistryReader::kind_of(
+                fakes.fake.registry.as_ref(),
+                ol_platform_api::Hive::Hkcu,
+                r"Software\Valve\Steam",
+                name
+            )
+            .unwrap(),
+            Some(ol_platform_api::RegistryKind::Other)
+        );
+        fakes.backend.shut_down();
+    }
+}
+
+#[test]
+fn a_restore_over_a_steam_registry_value_of_another_type_is_refused() {
+    let fakes = fakes(None);
+    let switch = StartLaunch {
+        account_id: fakes.account("user_3"),
+        game_id: None,
+        confirm_close: false,
+    };
+    block_on(fakes.backend.start_launch(switch)).unwrap();
+    let job = fakes.finished();
+    assert!(job.state == JobState::Done, "{:?}", job.error);
+    let backup_id = job.backup_id.expect("the switch took a snapshot");
+    fakes.fake.processes.set_running("steam.exe", false);
+    fakes
+        .fake
+        .registry
+        .seed_other_kind(r"HKCU\Software\Valve\Steam\RememberPassword");
+    let before = fakes.fake.log.snapshot().len();
+    let (code, message) = refusal(block_on(
+        fakes.backend.restore_backup(LauncherId::Steam, &backup_id),
+    ));
+    assert_eq!(code, "SWITCH_BLOCKED");
+    assert_eq!(
+        message,
+        format!("Steam: {}", unclear_value("RememberPassword", "REG_DWORD"))
+    );
+    assert_eq!(
+        fakes.fake.log.snapshot().len(),
+        before,
+        "nothing was written"
+    );
+    assert_eq!(
+        block_on(fakes.backend.backups(LauncherId::Steam))
+            .unwrap()
+            .len(),
+        1
+    );
+    fakes.backend.shut_down();
+}
+
+#[test]
+fn a_steam_registry_value_steam_leaves_of_another_type_as_it_exits_stops_the_switch_before_any_write()
+ {
+    let running = json!({ "knobs": { "steam": { "runningAs": "user_1" } } });
+    let fakes = fakes(Some(&running));
+    let registry = Arc::clone(&fakes.fake.registry);
+    fakes.fake.processes.on_start(move |_, args| {
+        if args.iter().any(|arg| arg == "-shutdown") {
+            registry.seed_other_kind(r"HKCU\Software\Valve\Steam\AutoLoginUser");
+        }
+    });
+    let switch = StartLaunch {
+        account_id: fakes.account("user_3"),
+        game_id: None,
+        confirm_close: true,
+    };
+    block_on(fakes.backend.start_launch(switch)).unwrap();
+    let job = fakes.finished();
+    assert_eq!(job.state, JobState::Failed);
+    assert_eq!(job.error, Some(unclear_value("AutoLoginUser", "REG_SZ")));
+    assert_eq!(job.restored, None);
+    let wrote = fakes.fake.log.snapshot().iter().any(|event| {
+        event["op"]
+            .as_str()
+            .is_some_and(|op| op.starts_with("reg.") || op == "file.write")
+    });
+    assert!(!wrote, "nothing of Steam's was written");
+    fakes.backend.shut_down();
+}
+
+const JOURNAL_UNWRITTEN: &str = "One Launch could not write its record of this switch (switch.json in the data folder), so it stopped before changing anything.";
+
+#[test]
+fn a_switch_whose_journal_cannot_be_written_stops_before_it_closes_steam() {
+    let running = json!({ "knobs": { "steam": { "runningAs": "user_1" } } });
+    let fakes = fakes(Some(&running));
+    let journal = fakes.scratch.join("data").join("switch.json");
+    fs::create_dir_all(&journal).unwrap();
+    let switch = StartLaunch {
+        account_id: fakes.account("user_3"),
+        game_id: None,
+        confirm_close: true,
+    };
+    block_on(fakes.backend.start_launch(switch)).unwrap();
+    let job = fakes.finished();
+    assert_eq!(job.state, JobState::Failed);
+    assert_eq!(job.error.as_deref(), Some(JOURNAL_UNWRITTEN));
+    assert!(
+        fakes.fake.log.snapshot().is_empty(),
+        "Steam was not closed and nothing was written"
+    );
+    fakes.backend.shut_down();
+}
+
+#[test]
+fn a_snapshot_the_journal_cannot_name_stops_the_switch_before_its_first_write() {
+    let running = json!({ "knobs": { "steam": { "runningAs": "user_1" } } });
+    let fakes = fakes(Some(&running));
+    let login_users = fakes
+        .launchers_dir()
+        .join("steam")
+        .join("config")
+        .join("loginusers.vdf");
+    let before = fs::read(&login_users).unwrap();
+    let journal = fakes.scratch.join("data").join("switch.json");
+    fakes.fake.processes.on_start(move |_, args| {
+        if args.iter().any(|arg| arg == "-shutdown") {
+            let _ = fs::remove_file(&journal);
+            fs::create_dir_all(&journal).unwrap();
+        }
+    });
+    let switch = StartLaunch {
+        account_id: fakes.account("user_3"),
+        game_id: None,
+        confirm_close: true,
+    };
+    block_on(fakes.backend.start_launch(switch)).unwrap();
+    let job = fakes.finished();
+    assert_eq!(job.state, JobState::Failed);
+    assert_eq!(job.error.as_deref(), Some(JOURNAL_UNWRITTEN));
+    assert_eq!(job.restored, None);
+    let wrote = fakes.fake.log.snapshot().iter().any(|event| {
+        let into_backups = event["path"]
+            .as_str()
+            .is_some_and(|path| path.contains(r"\data\backups\"));
+        event["op"]
+            .as_str()
+            .is_some_and(|op| op.starts_with("reg.") || (op == "file.write" && !into_backups))
+    });
+    assert!(!wrote, "nothing of Steam's was written");
+    assert_eq!(fs::read(&login_users).unwrap(), before);
+    fakes.backend.shut_down();
+}
+
+const RECOVERY_PENDING: &str = "The last switch was interrupted before it finished. Restore its snapshot or leave things as they are, in the question One Launch asked at start, before you switch again.";
+
+#[test]
+fn no_switch_starts_while_an_interrupted_one_waits_for_its_recovery() {
+    let fakes = fakes(None);
+    block_on(fakes.backend.rescan()).unwrap();
+    let account = fakes.account("user_3");
+    let switch = |game_id: Option<String>| StartLaunch {
+        account_id: account.clone(),
+        game_id,
+        confirm_close: false,
+    };
+    block_on(fakes.backend.start_launch(switch(None))).unwrap();
+    let job = fakes.finished();
+    assert!(job.state == JobState::Done, "{:?}", job.error);
+    let mut journal: Value = serde_json::from_str(
+        &fs::read_to_string(oracle("fixtures/journal/switch-signing-in.json")).unwrap(),
+    )
+    .unwrap();
+    journal["accountId"] = account.clone().into();
+    journal["backupId"] = job.backup_id.clone().unwrap().into();
+    let journal_file = fakes.scratch.join("data").join("switch.json");
+    fakes.backend.shut_down();
+    fs::write(&journal_file, journal.to_string()).unwrap();
+    let fakes = start(fakes.scratch);
+    assert!(block_on(fakes.backend.recovery()).unwrap().is_some());
+
+    let game = fakes.game();
+    let preflight = block_on(fakes.backend.launch_preflight(&account, Some(&game))).unwrap();
+    assert_eq!(preflight.blocked.as_deref(), Some(RECOVERY_PENDING));
+    assert_eq!(
+        refusal(block_on(
+            fakes.backend.start_launch(switch(Some(game.clone())))
+        )),
+        ("RECOVERY_PENDING", RECOVERY_PENDING.to_owned())
+    );
+    assert_eq!(
+        refusal(block_on(fakes.backend.start_launch(switch(None)))).0,
+        "RECOVERY_PENDING"
+    );
+    assert!(fakes.fake.log.snapshot().is_empty(), "nothing was touched");
+    assert_eq!(
+        fs::read_to_string(&journal_file).unwrap(),
+        journal.to_string()
+    );
+
+    block_on(fakes.backend.dismiss_recovery()).unwrap();
+    let preflight = block_on(fakes.backend.launch_preflight(&account, Some(&game))).unwrap();
+    assert_eq!(preflight.blocked, None);
+    block_on(fakes.backend.start_launch(switch(Some(game)))).unwrap();
+    let job = fakes.finished();
+    assert!(job.state == JobState::Done, "{:?}", job.error);
+    fakes.backend.shut_down();
+}
+
+#[test]
+fn a_launch_that_switches_nothing_still_starts_while_a_recovery_waits() {
+    let running = json!({ "knobs": { "steam": { "runningAs": "user_1" } } });
+    let fakes = fakes(Some(&running));
+    block_on(fakes.backend.rescan()).unwrap();
+    let account = fakes.account("user_1");
+    let journal_file = fakes.scratch.join("data").join("switch.json");
+    let mut journal: Value = serde_json::from_str(
+        &fs::read_to_string(oracle("fixtures/journal/switch-signing-in.json")).unwrap(),
+    )
+    .unwrap();
+    journal["accountId"] = account.clone().into();
+    fakes.backend.shut_down();
+    fs::write(&journal_file, journal.to_string()).unwrap();
+    let fakes = start(fakes.scratch);
+    assert!(block_on(fakes.backend.recovery()).unwrap().is_some());
+    let game = fakes.game();
+    let preflight = block_on(fakes.backend.launch_preflight(&account, Some(&game))).unwrap();
+    assert!(preflight.already_active && preflight.launcher_running);
+    assert_eq!(preflight.blocked, None);
+    let job = block_on(fakes.backend.start_launch(StartLaunch {
+        account_id: account,
+        game_id: Some(game),
+        confirm_close: false,
+    }))
+    .unwrap();
+    assert!(job.direct);
+    let job = fakes.finished();
+    assert!(job.state == JobState::Done, "{:?}", job.error);
+    assert_eq!(
+        fs::read_to_string(&journal_file).unwrap(),
+        journal.to_string()
+    );
+    assert!(block_on(fakes.backend.recovery()).unwrap().is_some());
     fakes.backend.shut_down();
 }

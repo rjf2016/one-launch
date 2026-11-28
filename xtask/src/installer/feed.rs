@@ -14,6 +14,12 @@ pub fn latest_yml(version: &str, file: &str, sha512: &str, size: u64, date: &str
     )
 }
 
+pub fn built_line(name: &str, size: u64, sha512: &str) -> String {
+    format!(
+        "Built installer: {name}, {size} bytes, SHA-512 {sha512} (give this SHA-512 to sign-manifest as --built-sha512)"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use time::macros::datetime;

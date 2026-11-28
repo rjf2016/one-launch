@@ -1,7 +1,7 @@
-// The record of a switch in progress, <data folder>\switch.json: written before the adapter is called, updated when the snapshot exists and at each step, removed when the switch settles. A file, not a table, so it outlives a damaged or locked database. No failure here stops a switch.
+// The record of a switch in progress, <data folder>\switch.json: written before the adapter is called, updated when the snapshot exists and at each step, removed when the switch settles. A file, not a table, so it outlives a damaged or locked database. A switch whose journal cannot be begun, or cannot be told its snapshot, stops before its first write; a later failure is logged and the switch goes on, since the snapshot's id is on disk by then.
 
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use ol_model::{LauncherId, RecoveryPhase};
@@ -133,7 +133,13 @@ impl SwitchJournal {
         self
     }
 
-    pub fn begin(&mut self, job_id: &str, launcher: LauncherId, account_id: &str, now: &str) {
+    pub fn begin(
+        &mut self,
+        job_id: &str,
+        launcher: LauncherId,
+        account_id: &str,
+        now: &str,
+    ) -> io::Result<()> {
         let entry = JournalEntry {
             job_id: job_id.to_owned(),
             launcher,
@@ -144,35 +150,37 @@ impl SwitchJournal {
             step_id: None,
             rollback_failed: false,
         };
-        self.write(&entry);
+        self.write(&entry)?;
         self.current = Some(entry);
+        Ok(())
     }
 
-    pub fn set_backup(&mut self, backup_id: &str, now: &str) {
-        self.update(now, |entry| entry.backup_id = Some(backup_id.to_owned()));
+    pub fn set_backup(&mut self, backup_id: &str, now: &str) -> io::Result<()> {
+        self.update(now, |entry| entry.backup_id = Some(backup_id.to_owned()))
     }
 
-    pub fn set_step(&mut self, step_id: &str, now: &str) {
-        self.update(now, |entry| entry.step_id = Some(step_id.to_owned()));
+    pub fn set_step(&mut self, step_id: &str, now: &str) -> io::Result<()> {
+        self.update(now, |entry| entry.step_id = Some(step_id.to_owned()))
     }
 
-    pub fn set_rollback_failed(&mut self, now: &str) {
-        self.update(now, |entry| entry.rollback_failed = true);
+    pub fn set_rollback_failed(&mut self, now: &str) -> io::Result<()> {
+        self.update(now, |entry| entry.rollback_failed = true)
     }
 
-    // Writes only when something changed.
-    fn update(&mut self, now: &str, change: impl FnOnce(&mut JournalEntry)) {
+    // Writes only when something changed. An entry that could not be written is not taken as the one on disk.
+    fn update(&mut self, now: &str, change: impl FnOnce(&mut JournalEntry)) -> io::Result<()> {
         let Some(entry) = &self.current else {
-            return;
+            return Ok(());
         };
         let mut next = entry.clone();
         change(&mut next);
         if next == *entry {
-            return;
+            return Ok(());
         }
         next.updated_at = now.to_owned();
-        self.write(&next);
+        self.write(&next)?;
         self.current = Some(next);
+        Ok(())
     }
 
     // Removes the file. With a job id, only when the file still belongs to that job.
@@ -223,23 +231,43 @@ impl SwitchJournal {
     }
 
     // A temporary file, flushed to the disk, then moved over the journal: after a power cut the file is the old entry or the new one, never half of each.
-    fn write(&self, entry: &JournalEntry) {
+    fn write(&self, entry: &JournalEntry) -> io::Result<()> {
         let mut temporary = self.file.clone().into_os_string();
         temporary.push(format!(".{}.tmp", std::process::id()));
-        let written = fs::File::create(&temporary)
+        let written = fresh(Path::new(&temporary))
             .and_then(|mut file| {
                 file.write_all(entry.to_json().as_bytes())?;
                 file.sync_all()
             })
             .and_then(|()| fs::rename(&temporary, &self.file));
-        if let Err(error) = written {
-            self.log.warn(
+        if let Err(error) = &written {
+            self.log.error(
                 "could not write the switch journal",
                 json!({ "error": error.to_string() }),
             );
             let _ = fs::remove_file(&temporary);
         }
+        written
     }
+}
+
+// A plain file left at the temporary name goes first, which drops a hard link's name and nothing else; a folder, a link or a junction there is refused. The file is then made new, so nothing that was at the name is written through.
+fn fresh(path: &Path) -> io::Result<fs::File> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => fs::remove_file(path)?,
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "something other than a file is in the way of the switch journal",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
 }
 
 // What the last run left behind. Read once at start, before any job can begin, so a journal written by a switch of this run is never taken for one to recover from.
@@ -358,12 +386,14 @@ mod tests {
         let mut journal = SwitchJournal::new(scratch.path());
         assert_eq!(journal.read(), None);
 
-        journal.begin(
-            "0a1b",
-            LauncherId::Steam,
-            "2c3d",
-            "2026-01-02T03:04:05.678Z",
-        );
+        journal
+            .begin(
+                "0a1b",
+                LauncherId::Steam,
+                "2c3d",
+                "2026-01-02T03:04:05.678Z",
+            )
+            .unwrap();
         let begun = journal.read().unwrap();
         assert_eq!(
             (begun.backup_id.as_deref(), begun.step_id.as_deref()),
@@ -371,16 +401,24 @@ mod tests {
         );
         let first = fs::read(&file).unwrap();
 
-        journal.set_step("close", "2026-01-02T03:04:06.000Z");
-        journal.set_step("close", "2026-01-02T03:04:07.000Z");
+        journal
+            .set_step("close", "2026-01-02T03:04:06.000Z")
+            .unwrap();
+        journal
+            .set_step("close", "2026-01-02T03:04:07.000Z")
+            .unwrap();
         let stepped = journal.read().unwrap();
         assert_eq!(stepped.step_id.as_deref(), Some("close"));
         assert_eq!(stepped.updated_at, "2026-01-02T03:04:06.000Z");
         assert_eq!(stepped.started_at, "2026-01-02T03:04:05.678Z");
         assert_ne!(fs::read(&file).unwrap(), first);
 
-        journal.set_backup("2026-01-02T03-04-08.000Z", "2026-01-02T03:04:08.000Z");
-        journal.set_rollback_failed("2026-01-02T03:04:09.000Z");
+        journal
+            .set_backup("2026-01-02T03-04-08.000Z", "2026-01-02T03:04:08.000Z")
+            .unwrap();
+        journal
+            .set_rollback_failed("2026-01-02T03:04:09.000Z")
+            .unwrap();
         let failed = journal.read().unwrap();
         assert_eq!(failed.phase(), RecoveryPhase::RollbackFailed);
         assert_eq!(
@@ -392,10 +430,46 @@ mod tests {
         assert!(file.exists());
         journal.clear(Some("0a1b"));
         assert!(!file.exists());
-        journal.set_step("file", "2026-01-02T03:04:10.000Z");
+        journal
+            .set_step("file", "2026-01-02T03:04:10.000Z")
+            .unwrap();
         assert!(!file.exists(), "a cleared journal is not written again");
         let names: Vec<String> = ol_testkit::snapshot(scratch.path()).into_keys().collect();
         assert!(names.is_empty(), "{names:?}");
+    }
+
+    #[test]
+    fn nothing_at_the_temporary_name_is_written_through() {
+        let scratch = Scratch::new("journal-planted");
+        let temporary = scratch.join(&format!("{JOURNAL_FILE}.{}.tmp", std::process::id()));
+        let victim = scratch.join("victim.txt");
+        fs::write(&victim, "kept").unwrap();
+        fs::hard_link(&victim, &temporary).unwrap();
+        let mut journal = SwitchJournal::new(scratch.path());
+        journal
+            .begin(
+                "0a1b",
+                LauncherId::Steam,
+                "2c3d",
+                "2026-01-02T03:04:05.678Z",
+            )
+            .unwrap();
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "kept");
+        assert!(journal.read().is_some());
+        assert!(!temporary.exists());
+
+        fs::create_dir(&temporary).unwrap();
+        fs::write(temporary.join("inside.txt"), "kept").unwrap();
+        assert!(
+            journal
+                .set_step("close", "2026-01-02T03:04:06.000Z")
+                .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(temporary.join("inside.txt")).unwrap(),
+            "kept"
+        );
+        assert_eq!(journal.read().unwrap().step_id, None);
     }
 
     #[test]

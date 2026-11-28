@@ -32,6 +32,7 @@ const PREFLIGHT_REUSE: Duration = Duration::from_secs(10);
 // A job that goes straight to the game trusts a reused preflight only this young.
 const PREFLIGHT_DIRECT: Duration = Duration::from_secs(2);
 const LAUNCH_STEP: &str = "launch";
+const JOURNAL_UNWRITTEN: &str = "One Launch could not write its record of this switch (switch.json in the data folder), so it stopped before changing anything.";
 
 pub struct StartInput {
     pub account_id: String,
@@ -212,7 +213,7 @@ fn take_preflight(
         .map_err(ServiceError::adapter(account.launcher))
 }
 
-// Everything the launch dialog needs before it asks the user to confirm. Changes nothing.
+// Everything the launch dialog needs before it asks the user to confirm. Changes nothing. `recovery_pending`: a switch the last run did not finish still waits for the user's answer.
 pub fn preflight(
     store: &Store,
     launchers: &Launchers,
@@ -220,6 +221,7 @@ pub fn preflight(
     last: &mut LastPreflight,
     account_id: &str,
     game_id: Option<&str>,
+    recovery_pending: bool,
 ) -> Result<LaunchPreflight, ServiceError> {
     let account = accounts::require(store, account_id)?;
     let game = game_for(store, &account, game_id)?;
@@ -239,14 +241,17 @@ pub fn preflight(
         already_active: taken.already_active,
         needs_confirmation,
         close_message: needs_confirmation.then(|| taken.close_message.clone()),
-        blocked: (!taken.plan.executable)
-            .then(|| {
-                taken
-                    .plan
-                    .warnings
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "This switch cannot run.".to_owned())
+        blocked: (recovery_pending && !direct)
+            .then(|| ServiceError::RecoveryPending.to_string())
+            .or_else(|| {
+                (!taken.plan.executable).then(|| {
+                    taken
+                        .plan
+                        .warnings
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| "This switch cannot run.".to_owned())
+                })
             })
             .or_else(|| closed.map(|refusal| refusal.to_string())),
     };
@@ -273,7 +278,7 @@ impl PreparedJob {
     }
 }
 
-// Accepts a switch, with or without a game to start, or refuses it: while another job runs, while preview mode is on, and when the switch would close the launcher without the user's yes.
+// Accepts a switch, with or without a game to start, or refuses it: while another job runs, while preview mode is on, when the switch would close the launcher without the user's yes, and while a switch the last run did not finish waits for its recovery, since a new one would write over its journal. A launch straight to the game writes no journal and no launcher file, so it is not refused for that.
 pub fn prepare(
     store: &Store,
     launchers: &Launchers,
@@ -281,6 +286,7 @@ pub fn prepare(
     board: &JobBoard,
     last: &mut LastPreflight,
     input: &StartInput,
+    recovery_pending: bool,
 ) -> Result<PreparedJob, ServiceError> {
     if board.is_busy() || board.board().closing {
         return Err(ServiceError::Busy);
@@ -378,6 +384,9 @@ pub fn prepare(
         started_at: ol_store::iso_timestamp(clock.now()),
         finished_at: None,
     };
+    if direct.is_none() && recovery_pending {
+        return Err(ServiceError::RecoveryPending);
+    }
     if direct.is_none()
         && let Some(refusal) = vault_closed(store, launchers, &account)?
     {
@@ -493,15 +502,19 @@ impl SwitchSink for JobSink<'_> {
             .find(|step| step.status == JobStepStatus::Running)
         {
             let now = self.now();
-            self.journal.set_step(running.id, &now);
+            // Logged by the journal. Before the snapshot a stale entry names none, so the next start drops it; after it the entry still names the snapshot to offer.
+            let _ = self.journal.set_step(running.id, &now);
         }
     }
 
-    // On disk before the pipeline's first write, so a crash from here on can name the snapshot to put back.
-    fn backup(&mut self, backup_id: &str) {
-        self.job.backup_id = Some(backup_id.to_owned());
+    // On disk before the pipeline's first write, so a crash from here on can name the snapshot to put back. Without that the switch stops before it writes.
+    fn backup(&mut self, backup_id: &str) -> Result<(), String> {
         let now = self.now();
-        self.journal.set_backup(backup_id, &now);
+        self.journal
+            .set_backup(backup_id, &now)
+            .map_err(|_| JOURNAL_UNWRITTEN.to_owned())?;
+        self.job.backup_id = Some(backup_id.to_owned());
+        Ok(())
     }
 
     fn attention(&mut self, attention: Option<&LaunchAttention>) {
@@ -642,7 +655,15 @@ pub fn run(
             return Ok(());
         }
         let account_id = account.id.clone().unwrap_or_default();
-        sink.journal.begin(&job_id, launcher, &account_id, &now());
+        if sink
+            .journal
+            .begin(&job_id, launcher, &account_id, &now())
+            .is_err()
+        {
+            // Whatever stands at the journal's name and cannot be read is moved aside, so a later switch can write it.
+            sink.journal.clear(Some(&job_id));
+            return Err(ServiceError::JournalUnwritten);
+        }
         let backups = launchers.backups(&data_dir, &configs);
         let options = SwitchOptions {
             confirm_close,
@@ -672,7 +693,8 @@ pub fn run(
         };
         // The switch has settled, so the journal goes before the game starts. A snapshot that could not be put back keeps it.
         if switched.restored == Some(false) {
-            sink.journal.set_rollback_failed(&now());
+            // Logged by the journal; the entry on disk still names the snapshot, so the next start offers it all the same.
+            let _ = sink.journal.set_rollback_failed(&now());
         } else {
             sink.journal.clear(Some(&job_id));
         }
@@ -922,6 +944,7 @@ mod tests {
                 game_id: Some(game.id),
                 confirm_close: false,
             },
+            false,
         )
         .unwrap();
         assert!(prepared.job().direct);
