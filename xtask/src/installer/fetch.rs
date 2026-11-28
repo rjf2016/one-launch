@@ -105,9 +105,77 @@ fn std_utils_pin() -> Result<HeldBackFile> {
         .context("the held-back list does not name StdUtils.nsh")
 }
 
+// Windows drops a trailing dot, so "x." and "..." name the folder "x" and the tools folder itself.
+fn plain_component(text: &str) -> bool {
+    !text.is_empty()
+        && !text.ends_with('.')
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+fn tool_list_problems(tools: &[Tool], bundles: &[Bundle]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for tool in tools {
+        for (what, text) in [("name", &tool.name), ("file", &tool.file)] {
+            if !plain_component(text) {
+                problems.push(format!(
+                    "the {what} \"{text}\" is not one plain name of letters, digits, '.', '-' and '_'"
+                ));
+            }
+            let folded = text.to_ascii_lowercase();
+            if seen.contains(&folded) {
+                problems.push(format!("\"{text}\" is used twice as a tool's name or file"));
+            }
+            seen.push(folded);
+        }
+    }
+    for bundle in bundles {
+        let count = tools
+            .iter()
+            .filter(|tool| tool.unpack == "7z" && tool.name == bundle.name)
+            .count();
+        if count != 1 {
+            problems.push(format!(
+                "the bundle {} is listed {count} times, not once",
+                bundle.name
+            ));
+        }
+    }
+    for tool in tools {
+        match (tool.unpack.as_str(), &tool.member) {
+            ("7z", None) if bundles.iter().any(|bundle| bundle.name == tool.name) => {}
+            ("7z", _) => problems.push(format!("{} is not a bundle {PLUGINS} names", tool.name)),
+            ("tar", Some(_)) => {}
+            _ => problems.push(format!(
+                "{} has an unpack step this build does not know",
+                tool.name
+            )),
+        }
+    }
+    let tar = tools
+        .iter()
+        .filter(|tool| tool.unpack == "tar" && tool.member.is_some())
+        .count();
+    if tar != 1 {
+        problems.push(format!(
+            "{tar} tools give StdUtils.nsh through tar, not one"
+        ));
+    }
+    problems
+}
+
 pub fn fetch_all(dir: &Path, system_root: &Path, seven_zip: &Path) -> Result<Fetched> {
     let tools = tools()?;
     let plugins: Plugins = serde_json::from_str(&workspace::read(PLUGINS)?)?;
+    let problems = tool_list_problems(&tools.tools, &plugins.bundles);
+    if !problems.is_empty() {
+        bail!(
+            "{TOOLS} is refused and nothing was downloaded: it must list exactly the bundles {PLUGINS} names and the one package that gives StdUtils.nsh, each under a plain name of its own.\n{}",
+            problems.join("\n")
+        );
+    }
     stage::fresh_dir(dir)?;
     let mut std_utils = None;
     for tool in &tools.tools {
@@ -272,6 +340,136 @@ mod tests {
         );
         assert!(npm.digest.starts_with("sha512-"));
         assert_eq!(std_utils_pin().unwrap().bytes, 16329);
+    }
+
+    fn tool(name: &str, file: &str, unpack: &str, member: Option<&str>) -> Tool {
+        Tool {
+            name: name.to_owned(),
+            file: file.to_owned(),
+            url: format!("https://example.invalid/{file}"),
+            digest: "sha256-x".to_owned(),
+            unpack: unpack.to_owned(),
+            member: member.map(str::to_owned),
+        }
+    }
+
+    fn bundles() -> Vec<Bundle> {
+        ["nsis-3.0.4.1", "nsis-resources-3.4.1"]
+            .into_iter()
+            .map(|name| Bundle {
+                name: name.to_owned(),
+                archive_digest: "sha256-x".to_owned(),
+            })
+            .collect()
+    }
+
+    fn good() -> Vec<Tool> {
+        vec![
+            tool("nsis-3.0.4.1", "nsis-3.0.4.1.7z", "7z", None),
+            tool(
+                "nsis-resources-3.4.1",
+                "nsis-resources-3.4.1.7z",
+                "7z",
+                None,
+            ),
+            tool(
+                "app-builder-lib-26.15.3",
+                "app-builder-lib-26.15.3.tgz",
+                "tar",
+                Some("package/templates/nsis/include/StdUtils.nsh"),
+            ),
+        ]
+    }
+
+    #[test]
+    fn the_pinned_tool_list_passes_the_check() {
+        let plugins: Plugins = serde_json::from_str(&workspace::read(PLUGINS).unwrap()).unwrap();
+        assert_eq!(
+            tool_list_problems(&tools().unwrap().tools, &plugins.bundles),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            tool_list_problems(&good(), &bundles()),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_tool_that_could_reach_into_another_tools_folder_is_refused() {
+        let with = |extra: Tool| {
+            let mut list = good();
+            list.push(extra);
+            list
+        };
+        let renamed = |at: usize, name: &str, file: &str| {
+            let mut list = good();
+            list[at].name = name.to_owned();
+            list[at].file = file.to_owned();
+            list
+        };
+        let cases: Vec<(&str, Vec<Tool>)> = vec![
+            (
+                "a fourth tool inside the bundle",
+                with(tool(r"nsis-3.0.4.1\Stubs", "stubs.7z", "7z", None)),
+            ),
+            (
+                "a fourth tool with a forward slash",
+                with(tool("nsis-3.0.4.1/Stubs", "stubs.7z", "7z", None)),
+            ),
+            ("a tool named ..", renamed(2, "..", "x.tgz")),
+            ("a tool named .", renamed(2, ".", "x.tgz")),
+            ("a tool named ...", renamed(2, "...", "x.tgz")),
+            (
+                "a name Windows trims to a bundle's",
+                renamed(2, "nsis-3.0.4.1.", "x.tgz"),
+            ),
+            ("a name with a space", renamed(2, "a b", "x.tgz")),
+            ("a short name", renamed(2, "NSIS-3~1", "x.tgz")),
+            ("an empty name", renamed(2, "", "x.tgz")),
+            ("a drive in the name", renamed(2, "C:x", "x.tgz")),
+            ("a file that climbs", renamed(2, "npm", r"..\x.tgz")),
+            (
+                "a file in another tool's folder",
+                renamed(2, "npm", r"nsis-3.0.4.1\x.tgz"),
+            ),
+            (
+                "a name that is a bundle's in other case",
+                renamed(2, "NSIS-3.0.4.1", "x.tgz"),
+            ),
+            (
+                "a file named like another tool",
+                renamed(2, "npm", "nsis-resources-3.4.1"),
+            ),
+            (
+                "a file named like another file",
+                renamed(2, "npm", "nsis-3.0.4.1.7z"),
+            ),
+            (
+                "a second tar tool",
+                with(tool("other", "other.tgz", "tar", Some("package/x"))),
+            ),
+            (
+                "a bundle the oracle does not name",
+                renamed(1, "nsis-resources-3.4.2", "nsis-resources-3.4.2.7z"),
+            ),
+            ("a bundle missing", good().into_iter().skip(1).collect()),
+            (
+                "a bundle twice",
+                with(tool("nsis-3.0.4.1", "again.7z", "7z", None)),
+            ),
+            ("no tar tool", good().into_iter().take(2).collect()),
+            (
+                "an unknown unpack step",
+                with(tool("other", "other.zip", "zip", None)),
+            ),
+        ];
+        for (what, list) in cases {
+            assert_ne!(
+                tool_list_problems(&list, &bundles()),
+                Vec::<String>::new(),
+                "{what}"
+            );
+        }
     }
 
     #[test]

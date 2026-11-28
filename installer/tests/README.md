@@ -1,6 +1,6 @@
 # Installer checks
 
-They run installers, uninstallers and the installed app and write `HKCU`, so they run on a GitHub-hosted runner only: every script and the module throw unless `GITHUB_ACTIONS` is `true` and `RUNNER_ENVIRONMENT` is `github-hosted`. Each line of the log is one assertion with its id in `oracle/takeover/contract.md` or `plan/triage.toml`.
+They run installers, uninstallers and the installed app and write `HKCU`, so they run on a GitHub-hosted runner only: every script and the module throw unless `GITHUB_ACTIONS` is `true`, `RUNNER_ENVIRONMENT` is `github-hosted` and the Windows user is `runneradmin`, the account GitHub-hosted Windows runners use. The two variables can be set by hand; the user name is the condition that is not an environment variable, so a PC that has a data folder of its own does not lose it to `Reset-DataFolder`. Each line of the log is one assertion with its id in `oracle/takeover/contract.md` or `plan/triage.toml`.
 
 - `fresh-install.ps1 -Installer <setup>`: `/S` on a clean machine: files, both registry keys, the stored installer copy, the shortcuts with their AUMID, no Run value, the app not started, the exe's version, icon and `asInvoker` manifest, a first start on the real data folder and `--doctor` (I1.4, I1.6, I4, I5.2, I6.2, I7.1, A2, A5, X-04).
 - `uninstall.ps1 -Installer <setup>`: the registered `QuietUninstallString` removes the folder, both keys, the shortcuts, the Run and StartupApproved values, and keeps the data folder (I3.5, I3.6, I6.3, I8.1).

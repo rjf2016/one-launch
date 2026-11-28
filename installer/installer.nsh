@@ -56,7 +56,7 @@
   ${endIf}
 !macroend
 
-# The stock check finds the app through WMI or tasklist, which this project does not use (triage X-03): this one reads image names from a Toolhelp snapshot, asks a Rust copy to quit through its message-only window, and ends by force only the processes that snapshot named.
+# The stock check finds the app through WMI or tasklist, which this project does not use (triage X-03): this one reads image names from a Toolhelp snapshot and keeps those in the installer's own Windows session (all of them when its own session cannot be read; none whose session cannot be read), asks a Rust copy to quit through its message-only window, and ends by force only the processes it kept.
 # WM_APP + 3: the app's "quit, asked by the installer" message; its message-only window ignores WM_CLOSE.
 !define OL_QUIT_ASKED 0x8003
 
@@ -72,9 +72,17 @@
   Push $R7
   Push $R8
   Push $R9
+  Push $0
+  Push $1
 
   StrCpy $R8 0
   System::Call 'kernel32::GetCurrentProcessId() i.R7'
+  StrCpy $0 ""
+  System::Call 'kernel32::ProcessIdToSessionId(i R7, *i .r0) i.R4'
+  IntCmp $R4 0 0 olLook_snapshot olLook_snapshot
+  StrCpy $0 ""
+
+  olLook_snapshot:
   System::Call 'kernel32::CreateToolhelp32Snapshot(i 2, i 0) i.R2'
   IntCmp $R2 -1 olLook_done
 
@@ -88,6 +96,13 @@
     System::Call "*$R3(i,i,i.R5,i,i,i,i,i,i,&w260.R6)"
     IntCmp $R5 $R7 olLook_next
     StrCmp $R6 $R0 0 olLook_next
+    StrCmp $0 "" olLook_count
+    StrCpy $1 ""
+    System::Call 'kernel32::ProcessIdToSessionId(i R5, *i .r1) i.R4'
+    IntCmp $R4 0 olLook_next
+    StrCmp $1 $0 0 olLook_next
+
+  olLook_count:
     IntOp $R8 $R8 + 1
     IntCmp $R1 1 0 olLook_next olLook_next
     System::Call 'kernel32::OpenProcess(i 1, i 0, i R5) i.R9'
@@ -105,6 +120,8 @@
 
   olLook_done:
     StrCpy $R0 $R8
+    Pop $1
+    Pop $0
     Pop $R9
     Pop $R8
     Pop $R7
