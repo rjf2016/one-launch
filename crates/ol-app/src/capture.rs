@@ -7,9 +7,9 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformInput, Point, ScrollDelta,
     ScrollEvent, ScrollSource, TouchPhase, Window, WindowHandle, point, px,
 };
-use ol_platform_win::own_process;
 use ol_platform_win::probe::{self, Area, OuterRect};
 use ol_platform_win::window::AppWindow;
+use ol_platform_win::{instance, own_process};
 use ol_ui::{FilePicker, LibraryFrame, LibraryView, Shell};
 
 use crate::Life;
@@ -159,6 +159,12 @@ pub async fn run(plan: &CapturePlan, life: &Rc<Life>, cx: &mut AsyncApp) -> anyh
                 pause(STEP, cx).await;
                 continue;
             }
+            Step::InstallerQuit => {
+                let posted = instance::ask_copies_to_quit(std::process::id());
+                println!("OneLaunch: the installer's ask to quit was posted to {posted} window(s)");
+                pause(STEP, cx).await;
+                continue;
+            }
             Step::LogFrames => {
                 in_library(window, cx, |library, _, _| library.log_frames())?;
                 kept.clear();
@@ -288,7 +294,7 @@ async fn second_start(shot: &std::path::Path, cx: &AsyncApp) -> anyhow::Result<(
     Ok(())
 }
 
-// A step of --capture-keys, or several joined by & and taken in one go: a key press; the answer the next file dialog gets, a path (`pick:<path>`, with %2C for a comma) or a cancel (`pick-cancel`), for which no dialog is opened; the window's close or minimise button pressed through Windows (`close`, `minimize`), the tray's Open (`tray-open`) or Quit (`tray-quit`); text typed into whatever has the keyboard, with %2C for a comma; the pointer at a place of the client area, moved there, clicked with the left or the right button, clicked as the second click of a double click, dragged from there, turning the wheel there, with Shift held as Windows reports it, or the mouse's Back button pressed and let go there; a wait for something that takes its time, such as a fake switch; the client area set to a size, at once or in steps as an edge dragged by hand does; or the Library's frames logged from one step and printed at another.
+// A step of --capture-keys, or several joined by & and taken in one go: a key press; the answer the next file dialog gets, a path (`pick:<path>`, with %2C for a comma) or a cancel (`pick-cancel`), for which no dialog is opened; the window's close or minimise button pressed through Windows (`close`, `minimize`), the tray's Open (`tray-open`) or Quit (`tray-quit`); the installer's ask to quit, posted to this process's own window as the installer posts it (`installer-quit`); text typed into whatever has the keyboard, with %2C for a comma; the pointer at a place of the client area, moved there, clicked with the left or the right button, clicked as the second click of a double click, dragged from there, turning the wheel there, with Shift held as Windows reports it, or the mouse's Back button pressed and let go there; a wait for something that takes its time, such as a fake switch; the client area set to a size, at once or in steps as an edge dragged by hand does; or the Library's frames logged from one step and printed at another.
 enum Step {
     Key(Keystroke),
     Type(String),
@@ -307,6 +313,7 @@ enum Step {
     Maximize,
     TrayOpen,
     TrayQuit,
+    InstallerQuit,
     WindowAt(i32, i32),
     SecondStart,
     ExitHard,
@@ -357,6 +364,7 @@ impl Step {
                 "panic-thread" => Ok(Self::PanicThread),
                 "tray-open" => Ok(Self::TrayOpen),
                 "tray-quit" => Ok(Self::TrayQuit),
+                "installer-quit" => Ok(Self::InstallerQuit),
                 "pick-cancel" => Ok(Self::Pick(None)),
                 _ => Self::key(text),
             };
@@ -529,6 +537,7 @@ impl Step {
             | Self::Maximize
             | Self::TrayOpen
             | Self::TrayQuit
+            | Self::InstallerQuit
             | Self::WindowAt(..)
             | Self::SecondStart
             | Self::ExitHard
@@ -828,6 +837,10 @@ mod tests {
         ));
         assert!(matches!(Step::parse("tray-open"), Ok(Step::TrayOpen)));
         assert!(matches!(Step::parse("tray-quit"), Ok(Step::TrayQuit)));
+        assert!(matches!(
+            Step::parse("installer-quit"),
+            Ok(Step::InstallerQuit)
+        ));
         assert!(matches!(Step::parse("frames:print"), Ok(Step::PrintFrames)));
         assert!(matches!(
             Step::parse("size:1000x600"),
@@ -867,6 +880,7 @@ mod tests {
             "window-at:-2147483648x0",
             "window-at:0x-2147483648",
             "click:1x2&second-start",
+            "click:1x2&installer-quit",
         ] {
             assert!(Step::parse(refused).is_err(), "{refused}");
         }
