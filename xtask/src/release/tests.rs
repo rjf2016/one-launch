@@ -296,6 +296,49 @@ fn the_signed_copy_goes_beside_the_input_and_never_over_it() {
 }
 
 #[test]
+fn a_signed_copy_that_is_a_hard_link_to_the_input_leaves_the_input_unsigned() {
+    let dir = scratch("hard-link");
+    let key = TestKey::new(1);
+    let (installer, manifest) = release(&dir, "1.2.3");
+    let before = fs::read(&manifest).unwrap();
+    fs::hard_link(&manifest, dir.join("latest.signed.yml")).unwrap();
+    let signed = sign_manifest(&installer, &manifest, &[key.release_key()], |payload| {
+        Ok(key.sign(payload))
+    })
+    .unwrap();
+    assert_eq!(fs::read(&manifest).unwrap(), before);
+    assert_eq!(
+        verify_text(
+            &fs::read_to_string(&signed.path).unwrap(),
+            &[key.release_key()]
+        )
+        .unwrap()
+        .key_id,
+        key.id
+    );
+    assert!(!dir.join("latest.signed.yml.partial").exists());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_partial_copy_an_earlier_run_left_is_not_left_behind() {
+    let dir = scratch("partial");
+    let key = TestKey::new(1);
+    let (installer, manifest) = release(&dir, "1.2.3");
+    fs::write(
+        dir.join("latest.signed.yml.partial"),
+        b"left by an earlier run",
+    )
+    .unwrap();
+    sign_manifest(&installer, &manifest, &[key.release_key()], |payload| {
+        Ok(key.sign(payload))
+    })
+    .unwrap();
+    assert!(!dir.join("latest.signed.yml.partial").exists());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_refused_signature_writes_nothing() {
     let dir = scratch("refused");
     let (trusted, stranger) = (TestKey::new(1), TestKey::new(3));
@@ -423,10 +466,26 @@ fn options_take_both_spellings_and_refuse_the_rest() {
     }
 }
 
+fn round_trip_may_be_skipped(github_actions: Option<&str>) -> bool {
+    github_actions != Some("true")
+}
+
+#[test]
+fn the_openssl_round_trip_is_skipped_on_a_pc_and_never_on_a_github_runner() {
+    assert!(round_trip_may_be_skipped(None));
+    assert!(round_trip_may_be_skipped(Some("")));
+    assert!(round_trip_may_be_skipped(Some("false")));
+    assert!(!round_trip_may_be_skipped(Some("true")));
+}
+
 #[test]
 fn a_real_openssl_signs_what_the_app_accepts() {
     let openssl = Path::new("openssl");
     if let Err(error) = openssl_3(openssl) {
+        assert!(
+            round_trip_may_be_skipped(spawn::env("GITHUB_ACTIONS").as_deref()),
+            "{error:#}: a GitHub runner must sign with OpenSSL 3 or newer, and this one cannot"
+        );
         println!("{error:#}: the end-to-end signing test did not run");
         return;
     }

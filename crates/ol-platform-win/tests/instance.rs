@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_APP, WM_CLOSE,
 };
 use windows::core::{HSTRING, w};
+
+static WINDOWS: Mutex<()> = Mutex::new(());
+
+// The installer's loop reaches every instance window of this process, so no two tests hold one at a time.
+fn one_window_at_a_time() -> MutexGuard<'static, ()> {
+    WINDOWS.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn pump_until(done: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -51,6 +59,7 @@ fn junction(link: &Path, target: &Path) {
 
 #[test]
 fn one_copy_holds_a_folder_however_it_is_reached_and_a_second_start_reaches_it() {
+    let _one = one_window_at_a_time();
     let scratch = Scratch::new("instance-one");
     let folder = scratch.join("data");
     fs::create_dir_all(&folder).unwrap();
@@ -126,6 +135,7 @@ fn settle() {
 #[test]
 fn the_installers_ask_reaches_the_handler_once_a_post_and_a_close_or_a_wake_from_outside_still_do_nothing()
  {
+    let _one = one_window_at_a_time();
     let scratch = Scratch::new("instance-asked");
     let folder = scratch.join("data");
     let Claim::First(held) = claim(&folder).unwrap() else {
@@ -167,6 +177,7 @@ fn the_installers_ask_reaches_the_handler_once_a_post_and_a_close_or_a_wake_from
 
 #[test]
 fn the_installers_loop_reaches_every_copy_of_a_process_and_counts_them() {
+    let _one = one_window_at_a_time();
     let scratch = Scratch::new("instance-every");
     let Claim::First(one) = claim(&scratch.join("one")).unwrap() else {
         panic!("a free folder was held");
@@ -209,6 +220,7 @@ fn the_installer_posts_the_number_the_app_hears() {
 
 #[test]
 fn names_the_file_system_tells_apart_are_two_locks_and_names_it_joins_are_one() {
+    let _one = one_window_at_a_time();
     let scratch = Scratch::new("instance-names");
     let sharp = scratch.join("straße");
     let Claim::First(held) = claim(&sharp).unwrap() else {
@@ -234,6 +246,7 @@ fn names_the_file_system_tells_apart_are_two_locks_and_names_it_joins_are_one() 
 
 #[test]
 fn the_lock_is_one_every_session_of_this_user_sees() {
+    let _one = one_window_at_a_time();
     let scratch = Scratch::new("instance-global");
     let folder = scratch.join("data");
     let global = HSTRING::from(format!("Global\\{}", name_for(&folder).unwrap()));
@@ -249,6 +262,7 @@ fn the_lock_is_one_every_session_of_this_user_sees() {
 
 #[test]
 fn a_second_start_before_anyone_listens_is_heard_from_the_loop_once_someone_does() {
+    let _one = one_window_at_a_time();
     let scratch = Scratch::new("instance-early");
     let folder = scratch.join("data");
     let Claim::First(held) = claim(&folder).unwrap() else {
@@ -266,6 +280,7 @@ fn a_second_start_before_anyone_listens_is_heard_from_the_loop_once_someone_does
 
 #[test]
 fn a_relaunched_copy_waits_for_the_lock_of_the_copy_before_it() {
+    let _one = one_window_at_a_time();
     let scratch = Scratch::new("instance-relaunch");
     let folder = scratch.join("data");
     let Claim::First(held) = claim(&folder).unwrap() else {
@@ -297,6 +312,7 @@ fn a_relaunched_copy_waits_for_the_lock_of_the_copy_before_it() {
     reason = "the test waits for its own child's exit code, which the process port does not give"
 )]
 fn a_copy_that_ends_without_letting_go_of_the_lock_leaves_no_lock() {
+    let _one = one_window_at_a_time();
     let scratch = Scratch::new("instance-ended");
     let folder = scratch.join("data");
     let echo = scratch.join("echo.txt");
