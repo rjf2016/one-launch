@@ -215,3 +215,8 @@
     Pop $R1
     Pop $R0
 !macroend
+
+# The Electron updater starts the installer in the old install folder, and Windows keeps a folder that is a running program's working folder: without this the old uninstaller would leave that folder behind, empty.
+!macro preInit
+  SetOutPath $TEMP
+!macroend

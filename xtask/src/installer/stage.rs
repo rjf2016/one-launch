@@ -8,6 +8,8 @@ pub const TEMPLATES: &str = "installer/nsis";
 pub const ORACLE_TEMPLATES: &str = "oracle/takeover/nsis/templates";
 pub const INCLUDE: &str = "installer/installer.nsh";
 pub const ORACLE_INCLUDE: &str = "oracle/takeover/nsis/build/installer.nsh";
+// All preInit may hold: the installer leaves the folder it was started in, which may be the old install folder that the old uninstaller is about to remove.
+const PRE_INIT: &str = "SetOutPath $TEMP";
 const FORBIDDEN: [&str; 9] = [
     "nsexec",
     "cmd.exe",
@@ -85,6 +87,8 @@ pub fn include_problems(include: &[u8], oracle: &[u8]) -> Vec<String> {
     }
     let mut depth: Vec<&str> = Vec::new();
     let mut check_app_running = 0;
+    let mut pre_init = 0;
+    let mut in_pre_init = false;
     for line in added.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -108,11 +112,17 @@ pub fn include_problems(include: &[u8], oracle: &[u8]) -> Vec<String> {
                 ));
             }
         }
+        if in_pre_init && word != "!macroend" && line != PRE_INIT {
+            problems.push(format!("preInit does more than {PRE_INIT}: {line}"));
+        }
         match word {
             "!macro" | "Function" => {
                 let helper = name.starts_with("ol") || name.starts_with("un.ol");
                 if name == "customCheckAppRunning" {
                     check_app_running += 1;
+                } else if word == "!macro" && name == "preInit" {
+                    pre_init += 1;
+                    in_pre_init = true;
                 } else if !helper {
                     problems.push(format!("the added block defines {name}"));
                 }
@@ -122,6 +132,7 @@ pub fn include_problems(include: &[u8], oracle: &[u8]) -> Vec<String> {
                 depth.push(word);
             }
             "!macroend" | "FunctionEnd" => {
+                in_pre_init = false;
                 if depth.pop().is_none() {
                     problems.push(format!("{word} closes nothing"));
                 }
@@ -140,6 +151,9 @@ pub fn include_problems(include: &[u8], oracle: &[u8]) -> Vec<String> {
         problems.push(format!(
             "customCheckAppRunning is defined {check_app_running} times"
         ));
+    }
+    if pre_init > 1 {
+        problems.push(format!("preInit is defined {pre_init} times"));
     }
     problems
 }
@@ -226,12 +240,13 @@ mod tests {
     }
 
     #[test]
-    fn installer_nsh_is_the_electron_one_and_the_check_alone() {
+    fn installer_nsh_is_the_electron_one_then_the_check_and_the_way_out_of_the_old_folder() {
         let root = workspace::root();
         let include = fs::read(root.join(INCLUDE)).unwrap();
         let oracle = fs::read(root.join(ORACLE_INCLUDE)).unwrap();
         assert_eq!(include_problems(&include, &oracle), Vec::<String>::new());
         let added = String::from_utf8_lossy(&include[oracle.len()..]).into_owned();
+        assert!(added.contains("!macro preInit\n  SetOutPath $TEMP\n!macroend\n"));
         assert!(added.contains("!define OL_QUIT_ASKED 0x8003\n"));
         assert!(added.contains("PostMessageW(i R1, i ${OL_QUIT_ASKED}, i 0, i 0)"));
         assert!(!added.contains("0x0010"));
@@ -246,6 +261,20 @@ mod tests {
         assert!(!include_problems(&with(""), oracle).is_empty());
         let good = "!macro customCheckAppRunning\n  Sleep 1\n!macroend\n";
         assert_eq!(include_problems(&with(good), oracle), Vec::<String>::new());
+        let leaving = "!macro preInit\n  SetOutPath $TEMP\n!macroend\n";
+        assert_eq!(
+            include_problems(&with(&format!("{leaving}{good}")), oracle),
+            Vec::<String>::new()
+        );
+        for bad in [
+            format!("{leaving}{leaving}{good}"),
+            format!("!macro preInit\n  SetOutPath $INSTDIR\n!macroend\n{good}"),
+            format!("!macro preInit\n  SetOutPath $TEMP\n  Sleep 1\n!macroend\n{good}"),
+            format!("Function preInit\n  SetOutPath $TEMP\nFunctionEnd\n{good}"),
+            leaving.to_owned(),
+        ] {
+            assert!(!include_problems(&with(&bad), oracle).is_empty(), "{bad}");
+        }
         for bad in [
             "!macro customCheckAppRunning\n  nsExec::Exec `x`\n!macroend\n",
             "!macro customCheckAppRunning\n  ExecWait 'tasklist'\n!macroend\n",
