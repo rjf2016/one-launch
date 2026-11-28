@@ -112,10 +112,13 @@ $OL = [pscustomobject]@{
     ExeName          = 'OneLaunch.exe'
     UninstallerName  = 'Uninstall OneLaunch.exe'
     ShortcutFile     = 'One Launch.lnk'
-    ElectronVersion  = '1.0.0-beta.3'
     InstallDir       = Join-Path $programs 'OneLaunch'
-    OldProductDir    = Join-Path $programs 'One Launch'
     Exe              = Join-Path (Join-Path $programs 'OneLaunch') 'OneLaunch.exe'
+    ElectronVersion  = '1.0.0-beta.2'
+    ElectronExeName  = 'One Launch.exe'
+    ElectronUninstallerName = 'Uninstall One Launch.exe'
+    ElectronInstallDir = Join-Path $programs 'One Launch'
+    ElectronExe      = Join-Path (Join-Path $programs 'One Launch') 'One Launch.exe'
     DataDir          = Join-Path $env:APPDATA 'OneLaunch'
     UpdaterDir       = $updaterDir
     PendingDir       = Join-Path $updaterDir 'pending'
@@ -231,11 +234,39 @@ function Start-Tracked {
     $process
 }
 
+function Get-ChildProcessTree {
+    param([int]$ParentId, [datetime]$After)
+    foreach ($child in @(Get-CimInstance -ClassName Win32_Process -Filter "ParentProcessId = $ParentId")) {
+        # A process whose parent died keeps its ParentProcessId, which a later process can reuse.
+        if ($child.CreationDate -lt $After) { continue }
+        $child
+        Get-ChildProcessTree -ParentId $child.ProcessId -After $child.CreationDate
+    }
+}
+
+function Stop-StartedProcess {
+    param($Process, [string]$What)
+    $tree = @(Get-ChildProcessTree -ParentId $Process.Id -After $Process.StartTime)
+    $shown = ($tree | ForEach-Object { "$($_.Name) $($_.ProcessId)" }) -join ', '
+    Write-Note "ending $What (process $($Process.Id)) by force$(if ($tree.Count -gt 0) { ", and the processes it started: $shown" })"
+    Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue
+    foreach ($child in $tree) { Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue }
+    if (-not $Process.WaitForExit(60000)) { Write-Warning "$What (process $($Process.Id)) still runs 60 s after it was ended by force" }
+    $ids = @($tree | ForEach-Object { [int]$_.ProcessId })
+    if ($ids.Count -gt 0) {
+        $ended = Wait-Until -What 'the processes it started to end' -Seconds 60 -Quiet -Condition {
+            @(Get-Process -Id $ids -ErrorAction SilentlyContinue).Count -eq 0
+        }
+        if (-not $ended) { Write-Warning "processes $($ids -join ', ') still run 60 s after they were ended by force" }
+    }
+}
+
 function Wait-Exit {
     param($Process, [int]$Seconds, [string]$What)
     if (-not $Process.WaitForExit($Seconds * 1000)) {
         $text = "timed out after $Seconds s waiting for $What (process $($Process.Id)) to exit"
         Write-Host "wait ... FAILED: $text"
+        Stop-StartedProcess $Process $What
         throw $text
     }
     $Process.WaitForExit()
@@ -297,11 +328,12 @@ function Get-RegistryKind {
 }
 
 function Set-RunValue {
+    param([string]$Exe = $OL.Exe, [string]$Why = 'as Start with Windows leaves them')
     $run = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($OL.RunKey)
-    try { $run.SetValue($OL.RunName, "`"$($OL.Exe)`" --start-hidden", [Microsoft.Win32.RegistryValueKind]::String) } finally { $run.Dispose() }
+    try { $run.SetValue($OL.RunName, "`"$Exe`" --start-hidden", [Microsoft.Win32.RegistryValueKind]::String) } finally { $run.Dispose() }
     $approved = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($OL.ApprovedKey)
     try { $approved.SetValue($OL.RunName, [byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), [Microsoft.Win32.RegistryValueKind]::Binary) } finally { $approved.Dispose() }
-    Write-Note "wrote the Run value OneLaunch = `"$($OL.Exe)`" --start-hidden (REG_SZ) and its StartupApproved value (02, on), as Start with Windows leaves them"
+    Write-Note "wrote the Run value OneLaunch = `"$Exe`" --start-hidden (REG_SZ) and its StartupApproved value (02, on), $Why"
 }
 
 function Remove-RunValue {
@@ -314,55 +346,67 @@ function Remove-RunValue {
 }
 
 function Get-AppProcesses {
-    @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'OneLaunch.exe'")
+    param([string[]]$Name = @($OL.ExeName, $OL.ElectronExeName))
+    foreach ($image in $Name) {
+        if ($image -cne $OL.ExeName -and $image -cne $OL.ElectronExeName) { throw "these checks look only for $($OL.ExeName) and $($OL.ElectronExeName), not $image" }
+    }
+    $filter = (@($Name) | ForEach-Object { "Name = '$_'" }) -join ' OR '
+    @(Get-CimInstance -ClassName Win32_Process -Filter $filter)
 }
 
 function Get-InstallProcesses {
-    $found = @(Get-AppProcesses)
+    param([string[]]$Name = @($OL.ExeName, $OL.ElectronExeName))
+    $folders = @($OL.InstallDir, $OL.ElectronInstallDir)
+    $found = @(Get-AppProcesses -Name $Name)
     foreach ($process in $found) {
         $path = [string]$process.ExecutablePath
-        if ($path -and -not $path.StartsWith($OL.InstallDir + '\', [StringComparison]::OrdinalIgnoreCase)) {
-            throw "a OneLaunch.exe outside the install folder runs ($path); these checks end only the copies they started"
+        $inside = @($folders | Where-Object { $path.StartsWith($_ + '\', [StringComparison]::OrdinalIgnoreCase) })
+        if ($path -and $inside.Count -eq 0) {
+            throw "a $($process.Name) outside $($folders -join ' and ') runs ($path); these checks end only the copies they started"
         }
     }
     $found
 }
 
 function Stop-AppProcesses {
-    param([string]$Why)
-    $found = @(Get-InstallProcesses)
+    param([string]$Why, [string[]]$Name = @($OL.ExeName, $OL.ElectronExeName))
+    $found = @(Get-InstallProcesses -Name $Name)
     foreach ($process in $found) {
-        Write-Note "ending OneLaunch.exe by force, process $($process.ProcessId) ($Why)"
+        Write-Note "ending $($process.Name) by force, process $($process.ProcessId) at $($process.ExecutablePath) ($Why)"
         Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
     }
     if ($found.Count -gt 0) {
-        $null = Wait-Until -What 'every OneLaunch.exe process to end' -Seconds 60 -Condition { @(Get-AppProcesses).Count -eq 0 }
+        $null = Wait-Until -What "every $($Name -join ' and ') process to end" -Seconds 60 -Condition { @(Get-AppProcesses -Name $Name).Count -eq 0 }
     }
 }
 
 function Request-AppQuit {
     param([string]$Why, [int]$Seconds = 20)
-    $running = @(Get-InstallProcesses)
+    $running = @(Get-InstallProcesses -Name $OL.ExeName)
+    $result = [pscustomobject]@{ Running = $running.Count; Asked = 0; Quit = $false }
     if ($running.Count -eq 0) {
-        Write-Note "no OneLaunch.exe runs ($Why)"
-        return $true
+        Write-Note "no $($OL.ExeName) runs ($Why)"
+        return $result
     }
-    $asked = [OneLaunchChecks.Native]::AskToQuit()
-    Write-Note "posted WM_APP + 3 to $asked OneLaunch.Instance window(s) to ask OneLaunch.exe to quit ($Why)"
-    $gone = Wait-Until -What 'OneLaunch.exe to quit' -Seconds $Seconds -Quiet -Condition { @(Get-AppProcesses).Count -eq 0 }
+    $result.Asked = [OneLaunchChecks.Native]::AskToQuit()
+    Write-Note "posted WM_APP + 3 to $($result.Asked) OneLaunch.Instance window(s) to ask $($running.Count) $($OL.ExeName) process(es) ($(($running | ForEach-Object ProcessId) -join ', ')) to quit ($Why)"
+    $gone = Wait-Until -What "$($OL.ExeName) to quit" -Seconds $Seconds -Quiet -Condition { @(Get-AppProcesses -Name $OL.ExeName).Count -eq 0 }
     if ($gone) {
-        Write-Note 'OneLaunch.exe quit when asked'
-        return $true
+        Write-Note "$($OL.ExeName) quit when asked"
+        $result.Quit = $true
+        return $result
     }
-    Write-Warning "the clean quit did not work: OneLaunch.exe still ran $Seconds s after it was asked to quit, so it is ended by force"
-    Stop-AppProcesses 'it did not quit when asked'
-    $false
+    Write-Warning "the clean quit did not work: $($OL.ExeName) still ran $Seconds s after it was asked to quit, so it is ended by force"
+    Stop-AppProcesses 'it did not quit when asked' -Name $OL.ExeName
+    $result
 }
 
 function Stop-RustApp {
     param([string]$Why, [string]$Id = 'A')
-    $quit = Request-AppQuit $Why
-    Assert-True $Id 'the Rust app quit when asked through its OneLaunch.Instance window (WM_APP + 3)' $quit 'it did not quit within 20 s and was ended by force'
+    $result = Request-AppQuit $Why
+    Assert-True $Id "a Rust app ran to be asked to quit ($($result.Running) $($OL.ExeName) process(es))" ($result.Running -gt 0) "no $($OL.ExeName) ran under $($OL.InstallDir)"
+    Assert-True $Id "the quit request (WM_APP + 3) was posted to $($result.Asked) OneLaunch.Instance window(s)" ($result.Asked -gt 0) 'no OneLaunch.Instance window took the message'
+    Assert-True $Id 'the Rust app quit when asked through its OneLaunch.Instance window' $result.Quit "it still ran 20 s after the request and was ended by force"
 }
 
 function Find-UpdatedApp {
@@ -377,17 +421,19 @@ function Assert-NotStarted {
     while ([DateTime]::UtcNow -lt $deadline) {
         $running = @(Get-AppProcesses)
         if ($running.Count -gt 0) {
-            Stop-Check $Id 'the app was not started' "OneLaunch.exe runs: $(($running | ForEach-Object { $_.CommandLine }) -join ' | ')"
+            Stop-Check $Id 'the app was not started' "it runs: $(($running | ForEach-Object { $_.CommandLine }) -join ' | ')"
         }
         Start-Sleep -Seconds 1
     }
-    Write-Pass $Id "the app was not started (no OneLaunch.exe within $Seconds s of the installer's exit)"
+    Write-Pass $Id "the app was not started (no $($OL.ExeName) or $($OL.ElectronExeName) within $Seconds s of the installer's exit)"
 }
 
 function Start-App {
-    param([string]$Arguments)
-    Write-Note "starting `"$($OL.Exe)`" $Arguments"
-    Start-Tracked -Path $OL.Exe -Arguments $Arguments -WorkingDirectory $OL.InstallDir
+    param([string]$Arguments, [string]$Exe = $OL.Exe)
+    $folder = Split-Path -Parent $Exe
+    if ($folder -ine $OL.InstallDir -and $folder -ine $OL.ElectronInstallDir) { throw "these checks start only a copy in $($OL.InstallDir) or $($OL.ElectronInstallDir), not $Exe" }
+    Write-Note "starting `"$Exe`" $Arguments"
+    Start-Tracked -Path $Exe -Arguments $Arguments -WorkingDirectory $folder
 }
 
 function Assert-CleanStart {
@@ -395,8 +441,9 @@ function Assert-CleanStart {
     if (Test-RegistryKey $OL.InstallKey) { $problems += "HKCU\$($OL.InstallKey) exists" }
     if (Test-RegistryKey $OL.UninstallKey) { $problems += "HKCU\$($OL.UninstallKey) exists" }
     if (Test-Path -LiteralPath $OL.InstallDir) { $problems += "$($OL.InstallDir) exists" }
-    if (Test-Path -LiteralPath $OL.OldProductDir) { $problems += "$($OL.OldProductDir) exists" }
-    if (@(Get-AppProcesses).Count -gt 0) { $problems += 'a OneLaunch.exe runs' }
+    if (Test-Path -LiteralPath $OL.ElectronInstallDir) { $problems += "$($OL.ElectronInstallDir) exists" }
+    $running = @(Get-AppProcesses)
+    if ($running.Count -gt 0) { $problems += "$(($running | ForEach-Object { "$($_.Name) $($_.ProcessId)" }) -join ', ') runs" }
     if ($null -ne (Get-RegistryValue $OL.RunKey $OL.RunName)) { $problems += 'the Run value OneLaunch exists' }
     if ($null -ne (Get-RegistryValue $OL.ApprovedKey $OL.RunName)) { $problems += 'the StartupApproved value OneLaunch exists' }
     if (Test-Path -LiteralPath $OL.StartMenuLink) { $problems += "$($OL.StartMenuLink) exists" }
@@ -404,7 +451,7 @@ function Assert-CleanStart {
     if ($problems.Count -gt 0) {
         Stop-Check 'start' 'a clean state' ($problems -join '; ')
     }
-    Write-Pass 'start' 'a clean state: no install key, no uninstall key, no install folder, no OneLaunch.exe, no Run value, no shortcuts'
+    Write-Pass 'start' "a clean state: no install key, no uninstall key, neither $($OL.InstallDir) nor $($OL.ElectronInstallDir), no $($OL.ExeName) or $($OL.ElectronExeName), no Run value, no shortcuts"
 }
 
 function Reset-DataFolder {
@@ -430,11 +477,12 @@ function Invoke-RegisteredUninstall {
     $process = Start-Tracked -Path $command.Exe -Arguments $command.Arguments
     $code = Wait-Exit $process $Seconds 'the registered uninstaller'
     Write-Note "the uninstaller exited with $code"
-    [pscustomobject]@{ Command = $quiet; ExitCode = $code }
+    [pscustomobject]@{ Command = $quiet; ExitCode = $code; Folder = (Split-Path -Parent $command.Exe) }
 }
 
 function Test-Uninstalled {
-    -not (Test-Path -LiteralPath $OL.InstallDir) -and
+    param([string]$Folder = $OL.InstallDir)
+    -not (Test-Path -LiteralPath $Folder) -and
         -not (Test-RegistryKey $OL.InstallKey) -and
         -not (Test-RegistryKey $OL.UninstallKey) -and
         -not (Test-Path -LiteralPath $OL.StartMenuLink) -and
@@ -449,13 +497,13 @@ function Invoke-Cleanup {
     try {
         $ran = Invoke-RegisteredUninstall
         if ($ran) {
-            $null = Wait-Until -What 'the uninstall to finish' -Seconds 180 -Quiet -Condition { Test-Uninstalled }
+            $null = Wait-Until -What 'the uninstall to finish' -Seconds 180 -Quiet -Condition { Test-Uninstalled -Folder $ran.Folder }
         }
     } catch {
         Write-Warning "cleanup: the registered uninstaller: $_"
     }
     try { Stop-AppProcesses 'cleanup' } catch { Write-Warning "cleanup: $_" }
-    foreach ($path in $OL.InstallDir, $OL.OldProductDir, $OL.StartMenuLink, $OL.DesktopLink) {
+    foreach ($path in $OL.InstallDir, $OL.ElectronInstallDir, $OL.StartMenuLink, $OL.DesktopLink) {
         if (Test-Path -LiteralPath $path) {
             try {
                 Remove-Item -LiteralPath $path -Recurse -Force
@@ -524,6 +572,7 @@ function Assert-RustFolder {
     Assert-Equal 'A2' "$($OL.ExeName) InternalName is" 'OneLaunch' $info.InternalName
     Assert-Equal 'A2' "$($OL.ExeName) OriginalFilename is" 'OneLaunch' $info.OriginalFilename
     $icons = [OneLaunchChecks.Native]::IconCount($OL.Exe)
+    if ($icons -eq [uint32]::MaxValue) { Stop-Check 'A2' "$($OL.ExeName) carries an icon at index 0" 'the icon query failed (ExtractIconExW returned UINT_MAX)' }
     Assert-True 'A2' "$($OL.ExeName) carries an icon at index 0 ($icons in all)" ($icons -gt 0) 'it holds no icon resource'
     $manifest = [OneLaunchChecks.Native]::Manifest($OL.Exe)
     Assert-True 'A2' "$($OL.ExeName) embeds a manifest" ($null -ne $manifest) 'it has no RT_MANIFEST resource'

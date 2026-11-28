@@ -788,6 +788,29 @@ mod when_it_installs {
     }
 
     #[test]
+    fn never_installs_at_a_quit_an_installer_asked_for_whether_or_not_it_waits_for_a_restart() {
+        for restart in [false, true] {
+            let mut rig = ready_rig(Options::default());
+            if restart {
+                rig.request_install();
+            }
+            rig.updates.on_quit_asked_from_outside();
+            rig.install_at_quit(0);
+            assert_eq!(rig.installs(), Vec::<bool>::new());
+            assert_eq!(
+                rig.lines().last(),
+                Some(&line(
+                    "INFO",
+                    "update not installed at quit",
+                    Some(
+                        json!({ "version": VERSION, "reason": "an installer asked the app to quit" })
+                    )
+                ))
+            );
+        }
+    }
+
+    #[test]
     fn hashes_the_file_again_right_before_running_it() {
         let mut rig = ready_rig(Options::default());
         fs::write(rig.path(), b"tampered").unwrap();

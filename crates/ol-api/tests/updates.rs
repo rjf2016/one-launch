@@ -926,6 +926,21 @@ fn a_failed_exit_a_crash_or_the_end_of_the_session_starts_nothing() {
 }
 
 #[test]
+fn a_quit_an_installer_asked_for_starts_nothing_and_says_why() {
+    let rig = Rig::new("api-updates-outside", story(UpdateStory::Ready))
+        .handed_in()
+        .ready();
+    rig.backend.update_quit_asked_from_outside();
+    rig.backend.shut_down();
+    rig.backend.install_at_quit(0);
+    rig.backend.install_at_quit(0);
+    assert!(rig.starts().is_empty());
+    let log = rig.log_text();
+    assert!(log.contains("update not installed at quit"), "{log}");
+    assert!(log.contains("an installer asked the app to quit"), "{log}");
+}
+
+#[test]
 fn with_automatic_updates_off_an_update_waits_for_restart_to_update() {
     let rig = Rig::new("api-updates-auto-off-quit", story(UpdateStory::Ready));
     rig.set_auto(false);

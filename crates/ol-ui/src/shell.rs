@@ -134,6 +134,9 @@ struct Asking {
 // The user answered Quit anyway: the app is to quit.
 pub struct QuitAnyway;
 
+// The user answered Keep running: the app goes on.
+pub struct KeptRunning;
+
 // The backend took Restart to update: the app is to quit for real, and the installer starts at its end.
 pub struct RestartToUpdate;
 
@@ -258,6 +261,8 @@ pub struct Shell {
 }
 
 impl EventEmitter<QuitAnyway> for Shell {}
+
+impl EventEmitter<KeptRunning> for Shell {}
 
 impl EventEmitter<RestartToUpdate> for Shell {}
 
@@ -731,6 +736,7 @@ impl Shell {
             other => {
                 if matches!(other, Asked::Quit) {
                     self.backend.window_log().quit_answered(QuitAnswer::Keep);
+                    cx.emit(KeptRunning);
                 }
                 if matches!(other, Asked::Restart(_)) {
                     self.gate.restarting.set(false);

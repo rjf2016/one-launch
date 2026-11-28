@@ -987,6 +987,13 @@ impl Backend {
         self.updates.session_ending.store(true, Ordering::SeqCst);
     }
 
+    // An installer asked the app to quit, and this quit answers it: that installer works on this copy's folder, so the update that waits is not started beside it.
+    pub fn update_quit_asked_from_outside(&self) {
+        self.updates
+            .asked_from_outside
+            .store(true, Ordering::SeqCst);
+    }
+
     // For the app's quit, after `shut_down`: starts the verified installer when the quit allows it. Before `shut_down`, without a kit, or a second time it does nothing.
     pub fn install_at_quit(&self, exit_code: i32) {
         let slot = &self.updates;
@@ -997,6 +1004,9 @@ impl Backend {
         let Some(fitted) = machine.as_mut() else {
             return;
         };
+        if slot.asked_from_outside.load(Ordering::SeqCst) {
+            fitted.updates.on_quit_asked_from_outside();
+        }
         if slot.crashed.load(Ordering::SeqCst) {
             fitted.updates.on_crash();
         }
@@ -1411,6 +1421,7 @@ struct UpdateSlot {
     machine: Mutex<Option<Fitted>>,
     crashed: AtomicBool,
     session_ending: AtomicBool,
+    asked_from_outside: AtomicBool,
     closed: AtomicBool,
     installed: AtomicBool,
 }

@@ -190,7 +190,7 @@ fn a_fresh_folder_gets_the_mark_alone_and_keeps_nothing_this_build_wrote() {
 
 #[cfg(windows)]
 #[test]
-fn a_copy_that_fails_leaves_nothing_says_so_and_the_start_goes_on() {
+fn a_copy_that_fails_is_marked_as_not_kept_says_so_once_and_the_start_goes_on() {
     use std::fs::OpenOptions;
     use std::os::windows::fs::OpenOptionsExt;
 
@@ -209,16 +209,19 @@ fn a_copy_that_fails_leaves_nothing_says_so_and_the_start_goes_on() {
         assert_eq!(block_on(backend.library()).unwrap().games.len(), 8);
         backend.shut_down();
     });
-    assert!(fs::symlink_metadata(kept_dir(&data_dir)).is_err());
+    assert_eq!(names(&kept_dir(&data_dir)), ["not-kept"]);
     assert_eq!(log.matches(FAILED_LINE).count(), 1);
     assert!(!log.contains(KEPT_LINE));
     drop(held);
 
-    let backend = Backend::start(data_dir.clone(), VERSION);
-    block_on(backend.library()).unwrap();
-    backend.shut_down();
-    assert_eq!(names(&kept_dir(&data_dir)), ["Local State", "onelaunch.db"]);
-    assert!(fs::read(kept_dir(&data_dir).join("Local State")).unwrap() == b"stand-in local state");
+    let log = logged(&data_dir, |logger| {
+        let backend = Backend::logging_to(logger.log()).start(data_dir.clone(), VERSION);
+        block_on(backend.library()).unwrap();
+        backend.shut_down();
+    });
+    assert_eq!(names(&kept_dir(&data_dir)), ["not-kept"]);
+    assert_eq!(log.matches(FAILED_LINE).count(), 1, "one log file for both");
+    assert!(!log.contains(KEPT_LINE));
 }
 
 #[test]

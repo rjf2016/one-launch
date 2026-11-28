@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -149,7 +149,7 @@ pub fn sign_manifest(
     println!("  SHA-512  {}", unsigned.file.sha512);
     let signature = sign(canonical_payload(&unsigned.version, &unsigned.file).as_bytes())?;
     let (text, verified) = attribute(&unsigned.text, &signature, keys)?;
-    fs::write(&out, &text).with_context(|| format!("could not write {}", out.display()))?;
+    write_beside(&out, &text)?;
     let again = verify_text(&read_text(&out)?, keys)?;
     if again != verified || again.file != measured {
         bail!(
@@ -161,6 +161,33 @@ pub fn sign_manifest(
         path: out,
         verified,
     })
+}
+
+// A rename replaces the name alone, so a signed copy that is a hard link to the input never writes through to it.
+fn write_beside(out: &Path, text: &str) -> Result<()> {
+    let mut name = out.as_os_str().to_owned();
+    name.push(".partial");
+    let partial = PathBuf::from(name);
+    match fs::remove_file(&partial) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(error).with_context(|| format!("could not remove {}", partial.display()));
+        }
+        _ => {}
+    }
+    let written = File::options()
+        .write(true)
+        .create_new(true)
+        .open(&partial)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&partial, out));
+    if let Err(error) = written {
+        let _ = fs::remove_file(&partial);
+        return Err(error).with_context(|| format!("could not write {}", out.display()));
+    }
+    Ok(())
 }
 
 pub fn verify(installer: &Path, manifest: &Path, keys: &[ReleaseKey<'_>]) -> Result<Verified> {

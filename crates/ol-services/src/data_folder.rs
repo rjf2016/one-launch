@@ -19,8 +19,9 @@ const WAL: &str = "onelaunch.db-wal";
 const SHM: &str = "onelaunch.db-shm";
 const LOCAL_STATE: &str = "Local State";
 const PARTIAL: &str = "takeover.partial";
-const TRIES: usize = 3;
-const BETWEEN_TRIES: Duration = Duration::from_millis(150);
+const NOT_KEPT: &str = "not-kept";
+const TRIES: usize = 10;
+const BETWEEN_TRIES: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Error)]
 pub enum OpenError {
@@ -98,7 +99,7 @@ pub fn keep_for_rollback(data_dir: &Path) -> Result<Kept, KeepError> {
     keep_for_rollback_waiting(data_dir, std::thread::sleep)
 }
 
-// Another program may hold the database for a moment; a start that gave up at once would open and write it, and the next start would keep what this build wrote.
+// Another program may hold the database for a moment. Giving up is final: this start opens and writes the database, so a later start would keep what this build wrote.
 pub fn keep_for_rollback_waiting(
     data_dir: &Path,
     mut wait: impl FnMut(Duration),
@@ -110,8 +111,26 @@ pub fn keep_for_rollback_waiting(
                 wait(BETWEEN_TRIES);
                 tries += 1;
             }
+            Err(error) => {
+                mark_not_kept(data_dir);
+                return Err(error);
+            }
             kept => return kept,
         }
+    }
+}
+
+fn mark_not_kept(data_dir: &Path) {
+    let folder = rollback_dir(data_dir);
+    let partial = folder.with_file_name(PARTIAL);
+    if is_plain_folder(&partial) {
+        let _ = fs::remove_dir_all(&partial);
+    }
+    if fs::create_dir(&folder).is_ok() {
+        let _ = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(folder.join(NOT_KEPT));
     }
 }
 
@@ -150,16 +169,18 @@ fn keep_once(data_dir: &Path) -> Result<Kept, KeepError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    fs::create_dir(&partial)?;
     let key = local_state_path(data_dir);
     let mut sources = vec![
         (database.clone(), DATABASE),
         (database.with_file_name(WAL), WAL),
         (database.with_file_name(SHM), SHM),
     ];
-    if key.parent().is_some_and(is_plain_folder) {
+    if let Some(parent) = key.parent()
+        && plain(parent, fs::Metadata::is_dir)?
+    {
         sources.push((key, LOCAL_STATE));
     }
+    fs::create_dir(&partial)?;
     copy_into(&partial, &sources)
         .and_then(|copied| fs::rename(&partial, &folder).map(|()| Kept::Now(copied)))
         .map_err(|error| {
@@ -171,7 +192,7 @@ fn keep_once(data_dir: &Path) -> Result<Kept, KeepError> {
 fn copy_into(folder: &Path, sources: &[(PathBuf, &str)]) -> io::Result<usize> {
     let mut copied = 0;
     for (source, name) in sources {
-        if !fs::symlink_metadata(source).is_ok_and(|metadata| metadata.is_file()) {
+        if !plain(source, fs::Metadata::is_file)? {
             continue;
         }
         let mut from = open_held(source)?;
@@ -198,5 +219,37 @@ pub(crate) fn is_plain_folder_or_missing(path: &Path) -> bool {
     match fs::symlink_metadata(path) {
         Ok(metadata) => metadata.is_dir(),
         Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+fn plain(path: &Path, kind: fn(&fs::Metadata) -> bool) -> io::Result<bool> {
+    taken(fs::symlink_metadata(path).map(|metadata| kind(&metadata)))
+}
+
+// Only a place that is not there is skipped: a file that cannot be looked at fails the try, so the copy is never made without it.
+fn taken(plain: io::Result<bool>) -> io::Result<bool> {
+    match plain {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        plain => plain,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_place_that_is_not_there_or_not_plain_is_skipped_and_every_other_error_fails_the_try()
+    {
+        assert!(taken(Ok(true)).unwrap());
+        assert!(!taken(Ok(false)).unwrap());
+        assert!(!taken(Err(io::ErrorKind::NotFound.into())).unwrap());
+        for kind in [
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::ResourceBusy,
+            io::ErrorKind::Other,
+        ] {
+            assert_eq!(taken(Err(kind.into())).unwrap_err().kind(), kind);
+        }
     }
 }

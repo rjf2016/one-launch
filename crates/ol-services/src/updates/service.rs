@@ -27,6 +27,7 @@ pub const CHECK_EVERY: Duration = Duration::from_millis(6 * 60 * 60 * 1000);
 
 const SESSION_END: &str = "Windows is shutting down or signing out";
 const CRASH: &str = "an unexpected error happened in this run";
+const ASKED_FROM_OUTSIDE: &str = "an installer asked the app to quit";
 // The installer waits 300 ms and then a further second before it looks at a running copy, so this one is gone by then.
 const HOLD_AFTER_START: Duration = Duration::from_secs(1);
 
@@ -373,6 +374,10 @@ impl Updates {
 
     pub fn on_crash(&mut self) {
         self.blocked = Some(CRASH);
+    }
+
+    pub fn on_quit_asked_from_outside(&mut self) {
+        self.blocked = Some(ASKED_FROM_OUTSIDE);
     }
 
     pub fn stop(&mut self) -> Vec<UpdateEffect> {
