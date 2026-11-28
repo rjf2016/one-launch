@@ -1160,6 +1160,13 @@ fn open(args: Args, opened: Opened, cx: &mut App) -> anyhow::Result<()> {
         }));
     }
     {
+        let (life, cx) = (Rc::clone(&life), cx.to_async());
+        instance.on_quit_asked_from_outside(move || {
+            let life = Rc::clone(&life);
+            cx.spawn(async move |cx| request_quit(&life, cx)).detach();
+        });
+    }
+    {
         let tray = tray.clone();
         boxes::on_window_thread_end(move || {
             if let Ok(mut held) = tray.try_borrow_mut() {
