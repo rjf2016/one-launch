@@ -253,6 +253,12 @@ mod tests {
         assert!(added.contains("FindWindowExW(i -3, i R0, w \"OneLaunch.Instance\", i 0)"));
         assert!(added.contains("kernel32::ProcessIdToSessionId(i R7, *i .r0) i.R4"));
         assert!(added.contains("kernel32::ProcessIdToSessionId(i R5, *i .r1) i.R4"));
+        assert!(added.contains(
+            "  Push $installMode\n  !ifdef BUILD_UNINSTALLER\n    Call un.olLookForApp\n"
+        ));
+        assert!(added.contains(
+            "  StrCmp $1 \"all\" 0 olLook_snapshot\n\n  olLook_everySession:\n  StrCpy $0 \"\"\n"
+        ));
     }
 
     #[test]
