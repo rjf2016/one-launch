@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -14,7 +14,8 @@ use ol_model::{
 use ol_platform_api::http::HttpClient;
 use ol_platform_api::update_http::{ReleaseTag, UpdateHttp};
 use ol_platform_api::{
-    CancelToken, Clipboard, Clock, DataProtector, InstallerStart, Shell, WebPage,
+    CancelToken, Clipboard, Clock, DataProtector, InstallerStart, LoginItem, LoginItemError, Shell,
+    WebPage,
 };
 use ol_services::accounts::{self, AccountError, AccountPatch, NewAccount};
 use ol_services::artwork::{
@@ -22,7 +23,7 @@ use ol_services::artwork::{
 };
 use ol_services::capture::{self, Captured};
 use ol_services::clipboard::{self, ClipboardService, CopyError, CopyField, CopyResult, Timer};
-use ol_services::data_folder::{self, Folder, OpenError};
+use ol_services::data_folder::{self, Folder, Kept, OpenError};
 use ol_services::install::{
     self, AutostartError, AutostartStatus, UpdateStatus, UpdateUnavailable,
 };
@@ -150,6 +151,15 @@ impl From<AutostartError> for ApiError {
     fn from(error: AutostartError) -> Self {
         Self {
             code: error.code(),
+            message: error.to_string(),
+        }
+    }
+}
+
+impl From<LoginItemError> for ApiError {
+    fn from(error: LoginItemError) -> Self {
+        Self {
+            code: "INTERNAL",
             message: error.to_string(),
         }
     }
@@ -582,7 +592,34 @@ pub struct Backend {
     data_dir: PathBuf,
     version: String,
     updates: Arc<UpdateSlot>,
+    autostart: Arc<OnceLock<Autostart>>,
     log: Log,
+}
+
+// The login item the app handed in, and whether this copy may start with Windows at all.
+struct Autostart {
+    item: Arc<dyn LoginItem>,
+    copy: Result<(), UpdateUnavailable>,
+}
+
+impl Autostart {
+    // A copy that may not is never asked about, and a read that fails reads as off.
+    fn status(&self, log: &Log) -> AutostartStatus {
+        if self.copy.is_err() {
+            return install::autostart_status_of(self.copy);
+        }
+        let open_at_login = self.item.starts_at_login().unwrap_or_else(|error| {
+            log.child("ipc").warn(
+                "autostart status could not be read",
+                json!({ "error": error.to_string() }),
+            );
+            false
+        });
+        AutostartStatus {
+            available: true,
+            open_at_login,
+        }
+    }
 }
 
 pub struct BackendStart {
@@ -618,6 +655,7 @@ impl BackendStart {
         protector: Box<dyn DataProtector + Send>,
         on_job: Option<JobObserver>,
     ) -> Result<Backend, KeyError> {
+        keep_for_rollback(&data_dir, &self.log);
         let opened = match OsCryptVault::open_or_create(&data_dir, &*protector) {
             Err(error)
                 if !matches!(
@@ -661,6 +699,21 @@ impl BackendStart {
             on_job,
             self.log,
         )
+    }
+}
+
+// Before the database or the vault key is opened, so what is kept is what the Electron app left.
+fn keep_for_rollback(data_dir: &Path, log: &Log) {
+    match data_folder::keep_for_rollback(data_dir) {
+        Ok(Kept::Now(files)) if files > 0 => log.info(
+            "the earlier copy's files were kept for a rollback",
+            json!({ "files": files }),
+        ),
+        Ok(_) => {}
+        Err(_) => log.warn(
+            "the earlier copy's files could not be kept for a rollback",
+            (),
+        ),
     }
 }
 
@@ -763,6 +816,7 @@ impl Backend {
             data_dir: folder,
             version,
             updates,
+            autostart: Arc::default(),
             log,
         }
     }
@@ -933,6 +987,13 @@ impl Backend {
         self.updates.session_ending.store(true, Ordering::SeqCst);
     }
 
+    // An installer asked the app to quit, and this quit answers it: that installer works on this copy's folder, so the update that waits is not started beside it.
+    pub fn update_quit_asked_from_outside(&self) {
+        self.updates
+            .asked_from_outside
+            .store(true, Ordering::SeqCst);
+    }
+
     // For the app's quit, after `shut_down`: starts the verified installer when the quit allows it. Before `shut_down`, without a kit, or a second time it does nothing.
     pub fn install_at_quit(&self, exit_code: i32) {
         let slot = &self.updates;
@@ -943,6 +1004,9 @@ impl Backend {
         let Some(fitted) = machine.as_mut() else {
             return;
         };
+        if slot.asked_from_outside.load(Ordering::SeqCst) {
+            fitted.updates.on_quit_asked_from_outside();
+        }
         if slot.crashed.load(Ordering::SeqCst) {
             fitted.updates.on_crash();
         }
@@ -954,12 +1018,31 @@ impl Backend {
             .install_at_quit(exit_code, &*fitted.installer);
     }
 
-    pub fn autostart_status(&self) -> AutostartStatus {
-        install::autostart_status()
+    // Until this is called Start with Windows is off for this copy and nothing is ever asked; the first item is the one used. `copy` is whether this copy may start with Windows, `per_user_install`'s answer, which also tells the Build row whether this is the installed build.
+    pub fn use_login_item(&self, item: Arc<dyn LoginItem>, copy: Result<(), UpdateUnavailable>) {
+        if self.autostart.set(Autostart { item, copy }).is_err() {
+            self.log
+                .child("ipc")
+                .warn("a second login item was ignored", ());
+        }
     }
 
+    pub fn autostart_status(&self) -> AutostartStatus {
+        self.autostart
+            .get()
+            .map_or_else(install::autostart_status, |fitted| fitted.status(&self.log))
+    }
+
+    // Answers the status read back from Windows, which need not be the one asked for.
     pub fn set_autostart(&self, open_at_login: bool) -> Result<AutostartStatus, ApiError> {
-        let status = install::set_autostart(open_at_login)?;
+        let status = match self.autostart.get() {
+            None => install::set_autostart(open_at_login)?,
+            Some(fitted) => {
+                fitted.copy.map_err(|_| AutostartError::Unavailable)?;
+                fitted.item.set(open_at_login)?;
+                fitted.status(&self.log)
+            }
+        };
         self.log
             .child("ipc")
             .info("autostart updated", json!({ "openAtLogin": open_at_login }));
@@ -1338,6 +1421,7 @@ struct UpdateSlot {
     machine: Mutex<Option<Fitted>>,
     crashed: AtomicBool,
     session_ending: AtomicBool,
+    asked_from_outside: AtomicBool,
     closed: AtomicBool,
     installed: AtomicBool,
 }
@@ -1654,6 +1738,7 @@ impl Serving {
                 "launchers": self.launchers.is_some(),
             }),
         );
+        keep_for_rollback(&self.data_dir, &log);
         let opened = data_folder::open(&self.data_dir, version)
             .map(|(store, migrated)| {
                 if !migrated.applied.is_empty() {

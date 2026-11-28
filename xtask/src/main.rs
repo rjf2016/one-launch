@@ -1,15 +1,21 @@
 #![forbid(unsafe_code)]
 
 mod check;
+mod installer;
 mod lints;
+mod notices;
 mod oracle;
+#[cfg(feature = "release")]
+mod release;
 mod secrets;
+mod spawn;
 mod tools;
 mod workspace;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask check [--tier 0|1]";
+const USAGE: &str =
+    "usage: cargo xtask check [--tier 0|1] | notices | installer | sign-manifest | verify-manifest";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -25,6 +31,34 @@ fn main() -> ExitCode {
 fn run(args: &[String]) -> anyhow::Result<()> {
     match args.split_first() {
         Some((command, rest)) if command == "check" => check::run(rest),
+        Some((command, rest)) if command == "notices" => notices::run(rest),
+        Some((command, rest)) if command == "installer" => installer::run(rest),
+        Some((command, rest)) if command == "sign-manifest" => sign_manifest(rest),
+        Some((command, rest)) if command == "verify-manifest" => verify_manifest(rest),
         _ => anyhow::bail!(USAGE),
     }
+}
+
+#[cfg(feature = "release")]
+fn sign_manifest(args: &[String]) -> anyhow::Result<()> {
+    release::sign_command(args)
+}
+
+#[cfg(feature = "release")]
+fn verify_manifest(args: &[String]) -> anyhow::Result<()> {
+    release::verify_command(args)
+}
+
+#[cfg(not(feature = "release"))]
+fn sign_manifest(_: &[String]) -> anyhow::Result<()> {
+    anyhow::bail!(
+        "sign-manifest needs --features release: cargo run --locked -p xtask --features release -- sign-manifest ..."
+    )
+}
+
+#[cfg(not(feature = "release"))]
+fn verify_manifest(_: &[String]) -> anyhow::Result<()> {
+    anyhow::bail!(
+        "verify-manifest needs --features release: cargo run --locked -p xtask --features release -- verify-manifest ..."
+    )
 }

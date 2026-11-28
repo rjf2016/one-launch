@@ -292,7 +292,7 @@ fn refused(image: &str) -> ProcessError {
 }
 
 // On a lettered drive or a share: Windows looks for any other path in folders of its own choosing.
-fn full_path(exe: &str) -> bool {
+pub(crate) fn full_path(exe: &str) -> bool {
     let separator = |byte: u8| byte == b'\\' || byte == b'/';
     if let [letter, b':', after, rest @ ..] = exe.as_bytes() {
         return letter.is_ascii_alphabetic() && separator(*after) && !rest.is_empty();

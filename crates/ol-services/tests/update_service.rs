@@ -2,8 +2,8 @@
 
 use std::collections::VecDeque;
 use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine;
@@ -165,6 +165,7 @@ type CheckAnswer = Box<dyn FnMut() -> Result<Checked, UpdateFailure>>;
 // The Electron tests' fake engine and fake timers: a check is answered at the next settle by `answer`, a download waits for the test, a cancel answers its download at once as cancelled, and the one timer fires when `advance` passes it.
 struct Rig {
     updates: Updates,
+    clock: Arc<FakeClock>,
     scratch: Scratch,
     logger: Logger,
     installer: RecordingInstaller,
@@ -197,18 +198,18 @@ fn setup(options: Options) -> Rig {
     let scratch = Scratch::new("update-service");
     let logger = Logger::open(&scratch.join("logs"), LogOptions::default());
     let signer = Pair::new(7);
-    let clock: Arc<dyn Clock> =
-        Arc::new(FakeClock::starting_at(datetime!(2026-10-01 12:00:00 UTC)));
+    let clock = Arc::new(FakeClock::starting_at(datetime!(2026-10-01 12:00:00 UTC)));
     let updates = Updates::new(UpdatesSetup {
         version: Version::parse("1.0.0-beta.1").unwrap(),
         keys: &[signer.key()],
         auto: options.auto,
         this_copy: options.this_copy,
         log: &logger.log(),
-        clock,
+        clock: Arc::clone(&clock) as Arc<dyn Clock>,
     });
     Rig {
         updates,
+        clock,
         scratch,
         logger,
         installer: options.installer,
@@ -228,7 +229,7 @@ fn signed() -> Result<Checked, UpdateFailure> {
 
 impl Rig {
     fn path(&self) -> PathBuf {
-        self.scratch.join("pending").join(NAME)
+        self.scratch.join("updater").join("pending").join(NAME)
     }
 
     fn lines(&self) -> Vec<Line> {
@@ -787,6 +788,29 @@ mod when_it_installs {
     }
 
     #[test]
+    fn never_installs_at_a_quit_an_installer_asked_for_whether_or_not_it_waits_for_a_restart() {
+        for restart in [false, true] {
+            let mut rig = ready_rig(Options::default());
+            if restart {
+                rig.request_install();
+            }
+            rig.updates.on_quit_asked_from_outside();
+            rig.install_at_quit(0);
+            assert_eq!(rig.installs(), Vec::<bool>::new());
+            assert_eq!(
+                rig.lines().last(),
+                Some(&line(
+                    "INFO",
+                    "update not installed at quit",
+                    Some(
+                        json!({ "version": VERSION, "reason": "an installer asked the app to quit" })
+                    )
+                ))
+            );
+        }
+    }
+
+    #[test]
     fn hashes_the_file_again_right_before_running_it() {
         let mut rig = ready_rig(Options::default());
         fs::write(rig.path(), b"tampered").unwrap();
@@ -916,6 +940,238 @@ mod the_installer {
         let meta = last.meta.unwrap();
         assert_eq!(meta["version"], VERSION);
         assert!(meta["error"].is_string());
+    }
+
+    #[test]
+    fn while_it_is_started_the_installer_cannot_be_written_removed_or_renamed() {
+        let tried: Arc<Mutex<Vec<(&str, bool)>>> = Arc::default();
+        let during = Arc::clone(&tried);
+        let installer = RecordingInstaller::new().during_start(move |installer| {
+            let folder = installer.parent().unwrap();
+            let mut tried = during.lock().unwrap();
+            tried.push((
+                "write",
+                fs::OpenOptions::new().write(true).open(installer).is_ok(),
+            ));
+            let moved = installer.with_extension("moved");
+            let renamed = fs::rename(installer, &moved).is_ok();
+            if renamed {
+                fs::rename(&moved, installer).unwrap();
+            }
+            tried.push(("rename", renamed));
+            tried.push(("remove", fs::remove_file(installer).is_ok()));
+            tried.push((
+                "rename folder",
+                fs::rename(folder, folder.with_extension("moved")).is_ok(),
+            ));
+        });
+        let mut rig = ready_rig(Options {
+            installer,
+            ..Options::default()
+        });
+        rig.install_at_quit(0);
+        assert_eq!(started(&rig).installer, rig.path());
+        assert_eq!(
+            *tried.lock().unwrap(),
+            [
+                ("write", false),
+                ("rename", false),
+                ("remove", false),
+                ("rename folder", false)
+            ]
+        );
+
+        let path = rig.path();
+        let moved = path.with_extension("moved");
+        fs::OpenOptions::new().write(true).open(&path).unwrap();
+        fs::rename(&path, &moved).unwrap();
+        fs::remove_file(&moved).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_installer_that_is_a_link_at_quit_is_not_started() {
+        let mut rig = ready_rig(Options::default());
+        let path = rig.path();
+        let target = path.with_extension("target");
+        fs::rename(&path, &target).unwrap();
+        if std::os::windows::fs::symlink_file(&target, &path).is_err() {
+            eprintln!("this account cannot make a file link, so the link was not tried");
+            return;
+        }
+        assert_eq!(fs::read(&path).unwrap(), BYTES);
+        rig.install_at_quit(0);
+        assert!(rig.installer.asked().is_empty());
+        assert_eq!(
+            rig.lines().pop().unwrap().message,
+            "update install refused: the downloaded file cannot be read"
+        );
+    }
+
+    type Tried = Vec<(&'static str, bool)>;
+
+    // What another program of this user can do to the installer and the two folders above it.
+    fn tries(installer: &Path) -> Tried {
+        let pending = installer.parent().unwrap();
+        let updater = pending.parent().unwrap();
+        let mut tried = Vec::new();
+        let moved = installer.with_extension("moved");
+        let renamed = fs::rename(installer, &moved).is_ok();
+        if renamed {
+            fs::rename(&moved, installer).unwrap();
+        }
+        tried.push(("rename", renamed));
+        for (name, folder) in [("pending", pending), ("updater", updater)] {
+            let moved = folder.with_extension("moved");
+            let renamed = fs::rename(folder, &moved).is_ok();
+            if renamed {
+                fs::rename(&moved, folder).unwrap();
+            }
+            tried.push((name, renamed));
+        }
+        tried.push(("remove pending", fs::remove_dir(pending).is_ok()));
+        tried.push(("remove updater", fs::remove_dir(updater).is_ok()));
+        tried
+    }
+
+    fn sleeps(rig: &Rig) -> Arc<Mutex<Vec<Tried>>> {
+        let seen: Arc<Mutex<Vec<Tried>>> = Arc::default();
+        let during = Arc::clone(&seen);
+        let installer = rig.path();
+        rig.clock
+            .before_sleep(move || during.lock().unwrap().push(tries(&installer)));
+        seen
+    }
+
+    const HELD: [(&str, bool); 5] = [
+        ("rename", false),
+        ("pending", false),
+        ("updater", false),
+        ("remove pending", false),
+        ("remove updater", false),
+    ];
+
+    #[test]
+    fn during_the_start_and_a_second_after_it_the_installer_and_its_folders_stay_where_they_are() {
+        let tried: Arc<Mutex<Vec<(&str, bool)>>> = Arc::default();
+        let during = Arc::clone(&tried);
+        let installer = RecordingInstaller::new().during_start(move |installer| {
+            *during.lock().unwrap() = tries(installer);
+        });
+        let mut rig = ready_rig(Options {
+            installer,
+            ..Options::default()
+        });
+        let slept = sleeps(&rig);
+        let before = rig.clock.now();
+        rig.install_at_quit(0);
+        assert_eq!(started(&rig).installer, rig.path());
+        assert_eq!(*tried.lock().unwrap(), HELD);
+        assert_eq!(*slept.lock().unwrap(), [HELD]);
+        assert_eq!(rig.clock.now() - before, Duration::from_secs(1));
+
+        let path = rig.path();
+        let pending = path.parent().unwrap().to_path_buf();
+        let updater = pending.parent().unwrap().to_path_buf();
+        assert_eq!(
+            tries(&path)[..3],
+            [("rename", true), ("pending", true), ("updater", true)]
+        );
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(&pending).unwrap();
+        fs::remove_dir(&updater).unwrap();
+    }
+
+    #[test]
+    fn nothing_is_held_and_nothing_waits_when_the_start_was_refused_or_the_file_did_not_match() {
+        let mut refused = ready_rig(Options {
+            installer: RecordingInstaller::refusing(),
+            ..Options::default()
+        });
+        let slept = sleeps(&refused);
+        let before = refused.clock.now();
+        refused.install_at_quit(0);
+        assert_eq!(started(&refused).args, ["--updated", "/S"]);
+        assert!(slept.lock().unwrap().is_empty());
+        assert_eq!(refused.clock.now(), before);
+        assert_eq!(
+            tries(&refused.path())[..3],
+            [("rename", true), ("pending", true), ("updater", true)]
+        );
+
+        let mut changed = ready_rig(Options::default());
+        fs::write(changed.path(), b"tampered").unwrap();
+        let slept = sleeps(&changed);
+        let before = changed.clock.now();
+        changed.install_at_quit(0);
+        assert!(changed.installer.asked().is_empty());
+        assert!(slept.lock().unwrap().is_empty());
+        assert_eq!(changed.clock.now(), before);
+    }
+
+    #[cfg(windows)]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "std makes no junction, and a junction is what a test of a junction needs"
+    )]
+    fn junction(link: &Path, target: &Path) {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "mklink /J failed");
+    }
+
+    #[cfg(windows)]
+    fn refused_as_unreadable(rig: &mut Rig) {
+        assert_eq!(fs::read(rig.path()).unwrap(), BYTES);
+        let before = rig.clock.now();
+        rig.install_at_quit(0);
+        assert!(rig.installer.asked().is_empty());
+        assert_eq!(rig.clock.now(), before);
+        assert_eq!(
+            rig.lines().pop().unwrap().message,
+            "update install refused: the downloaded file cannot be read"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_pending_folder_or_an_updater_folder_that_is_a_junction_at_quit_is_not_started() {
+        for which in [1, 2] {
+            let mut rig = ready_rig(Options::default());
+            let path = rig.path();
+            let mut folder = path.as_path();
+            for _ in 0..which {
+                folder = folder.parent().unwrap();
+            }
+            let away = folder.with_extension("away");
+            fs::rename(folder, &away).unwrap();
+            junction(folder, &away);
+            refused_as_unreadable(&mut rig);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_pending_folder_or_an_updater_folder_that_is_a_directory_link_at_quit_is_not_started() {
+        for which in [1, 2] {
+            let mut rig = ready_rig(Options::default());
+            let path = rig.path();
+            let mut folder = path.as_path();
+            for _ in 0..which {
+                folder = folder.parent().unwrap();
+            }
+            let away = folder.with_extension("away");
+            fs::rename(folder, &away).unwrap();
+            if std::os::windows::fs::symlink_dir(&away, folder).is_err() {
+                eprintln!("this account cannot make a directory link, so the link was not tried");
+                return;
+            }
+            refused_as_unreadable(&mut rig);
+        }
     }
 
     #[test]

@@ -27,6 +27,7 @@ use crate::wide;
 const CLASS: PCWSTR = w!("OneLaunch.Instance");
 const SHOW: u32 = WM_APP + 1;
 const WAKE: u32 = WM_APP + 2;
+pub const ASK_QUIT: u32 = WM_APP + 3;
 // A wake posted from outside finds it clear and does nothing.
 static QUIT_ASKED: AtomicBool = AtomicBool::new(false);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
@@ -58,6 +59,7 @@ struct State {
     heard: RefCell<Option<Heard>>,
     waiting: Cell<Option<bool>>,
     quit: RefCell<Option<Box<dyn Fn()>>>,
+    asked: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -162,6 +164,7 @@ unsafe fn message_window(name: &str) -> windows::core::Result<HWND> {
             heard: RefCell::new(None),
             waiting: Cell::new(None),
             quit: RefCell::new(None),
+            asked: RefCell::new(None),
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::into_raw(state) as isize);
         Ok(hwnd)
@@ -192,6 +195,12 @@ impl Instance {
             *state.quit.borrow_mut() = Some(Box::new(quit));
         }
         QuitAsker(self.window)
+    }
+
+    pub fn on_quit_asked_from_outside(&self, asked: impl Fn() + 'static) {
+        if let Some(state) = self.state() {
+            *state.asked.borrow_mut() = Some(Box::new(asked));
+        }
     }
 
     fn hwnd(&self) -> HWND {
@@ -254,6 +263,30 @@ pub fn bring_forward(data_dir: &Path, quiet: bool, wait: Duration) -> bool {
     }
 }
 
+// The installer's loop, kept to the windows of one process: a check of it must not quit a copy it did not start.
+pub fn ask_copies_to_quit(process: u32) -> usize {
+    let mut after = None;
+    let mut posted = 0;
+    loop {
+        let found = unsafe { FindWindowExW(Some(HWND_MESSAGE), after, CLASS, PCWSTR::null()) };
+        let Ok(hwnd) = found else {
+            return posted;
+        };
+        if hwnd.is_invalid() {
+            return posted;
+        }
+        let mut owner = 0_u32;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&raw mut owner));
+            if owner == process && PostMessageW(Some(hwnd), ASK_QUIT, WPARAM(0), LPARAM(0)).is_ok()
+            {
+                posted += 1;
+            }
+        }
+        after = Some(hwnd);
+    }
+}
+
 // A close taken from outside would leave every second start without an answer.
 unsafe extern "system" fn instance_procedure(
     hwnd: HWND,
@@ -264,7 +297,7 @@ unsafe extern "system" fn instance_procedure(
     if message == WM_CLOSE {
         return LRESULT(0);
     }
-    if message != SHOW && message != WAKE {
+    if message != SHOW && message != WAKE && message != ASK_QUIT {
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     }
     let state = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const State;
@@ -276,6 +309,12 @@ unsafe extern "system" fn instance_procedure(
         Rc::increment_strong_count(state);
         Rc::from_raw(state)
     };
+    if message == ASK_QUIT {
+        if let Some(asked) = state.asked.borrow().as_ref() {
+            asked();
+        }
+        return LRESULT(0);
+    }
     if message == WAKE {
         if QUIT_ASKED.swap(false, Ordering::SeqCst)
             && let Some(quit) = state.quit.borrow().as_ref()

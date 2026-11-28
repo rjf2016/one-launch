@@ -134,6 +134,9 @@ struct Asking {
 // The user answered Quit anyway: the app is to quit.
 pub struct QuitAnyway;
 
+// The user answered Keep running: the app goes on.
+pub struct KeptRunning;
+
 // The backend took Restart to update: the app is to quit for real, and the installer starts at its end.
 pub struct RestartToUpdate;
 
@@ -180,6 +183,10 @@ fn card_lines(
         Some(message) if !restarting => (title, format!("Could not restart: {message}"), true),
         _ => (title, format!("Restart to install {version}"), false),
     }
+}
+
+fn version_label(backend: &Backend) -> SharedString {
+    format!("v{}", backend.app_info().version).into()
 }
 
 fn card_tip(version: &str, running: bool) -> String {
@@ -244,6 +251,7 @@ pub struct Shell {
     update: Option<UpdateStatus>,
     gate: Rc<RestartGate>,
     card_refusal: Option<SharedString>,
+    version_label: SharedString,
     _page: Option<Subscription>,
     _keys: Subscription,
     _host: Subscription,
@@ -253,6 +261,8 @@ pub struct Shell {
 }
 
 impl EventEmitter<QuitAnyway> for Shell {}
+
+impl EventEmitter<KeptRunning> for Shell {}
 
 impl EventEmitter<RestartToUpdate> for Shell {}
 
@@ -385,6 +395,7 @@ impl Shell {
         );
         Self {
             library,
+            version_label: version_label(&backend),
             backend,
             host,
             page: Page::Library,
@@ -725,6 +736,7 @@ impl Shell {
             other => {
                 if matches!(other, Asked::Quit) {
                     self.backend.window_log().quit_answered(QuitAnswer::Keep);
+                    cx.emit(KeptRunning);
                 }
                 if matches!(other, Asked::Restart(_)) {
                     self.gate.restarting.set(false);
@@ -1209,7 +1221,7 @@ impl Shell {
                         .text_size(px(11.))
                         .text_color(color(theme::FAINT))
                         .whitespace_nowrap()
-                        .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                        .child(self.version_label.clone()),
                 )
             })
     }
@@ -1586,6 +1598,16 @@ mod tests {
             card_tip("1.0.0-beta.4", true),
             "One Launch 1.0.0-beta.4 is ready. Restart to install it once the switch has finished."
         );
+    }
+
+    #[test]
+    fn the_sidebar_shows_the_version_the_backend_was_started_with() {
+        let scratch = ol_testkit::Scratch::new("shell-version");
+        let backend = Backend::start(scratch.join("data"), "1.0.0-beta.4");
+        assert_eq!(version_label(&backend), "v1.0.0-beta.4");
+        backend.shut_down();
+        let source = include_str!("shell.rs");
+        assert!(!source.contains(concat!("CARGO_PKG", "_VERSION")));
     }
 
     #[test]

@@ -5,6 +5,8 @@ use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+use windows::core::PCWSTR;
 
 const TICKS_PER_SECOND: u64 = 10_000_000;
 const SECONDS_FROM_1601_TO_1970: u64 = 11_644_473_600;
@@ -90,4 +92,30 @@ pub fn run_again(arguments: &[String]) -> std::io::Result<(Option<i32>, String)>
         ran.status.code(),
         String::from_utf8_lossy(&ran.stdout).into_owned(),
     ))
+}
+
+pub const APP_USER_MODEL_ID: &str = "dev.onelaunch.app";
+
+// Before any window, so the taskbar groups the windows with the shortcuts, which carry the same id.
+pub fn set_app_user_model_id() -> bool {
+    let id = crate::wide(APP_USER_MODEL_ID);
+    unsafe { SetCurrentProcessExplicitAppUserModelID(PCWSTR(id.as_ptr())) }.is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::GetCurrentProcessExplicitAppUserModelID;
+
+    use super::*;
+
+    #[test]
+    fn the_taskbar_id_is_the_one_the_shortcuts_carry_and_windows_reads_it_back() {
+        assert_eq!(APP_USER_MODEL_ID, "dev.onelaunch.app");
+        assert!(set_app_user_model_id());
+        let read = unsafe { GetCurrentProcessExplicitAppUserModelID() }.unwrap();
+        let id = unsafe { read.to_string() };
+        unsafe { CoTaskMemFree(Some(read.as_ptr().cast_const().cast())) };
+        assert_eq!(id.unwrap(), APP_USER_MODEL_ID);
+    }
 }

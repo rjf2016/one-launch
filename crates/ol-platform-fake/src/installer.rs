@@ -9,9 +9,12 @@ pub struct InstallerAsked {
     pub args: Vec<String>,
 }
 
+type During = Box<dyn Fn(&Path) + Send + Sync>;
+
 // Starts nothing: each start is written down and answered as the test chose.
 pub struct RecordingInstaller {
     starts: bool,
+    during: Option<During>,
     asked: Mutex<Vec<InstallerAsked>>,
 }
 
@@ -28,8 +31,15 @@ impl RecordingInstaller {
     fn answering(starts: bool) -> Self {
         Self {
             starts,
+            during: None,
             asked: Mutex::default(),
         }
+    }
+
+    #[must_use]
+    pub fn during_start(mut self, during: impl Fn(&Path) + Send + Sync + 'static) -> Self {
+        self.during = Some(Box::new(during));
+        self
     }
 
     pub fn asked(&self) -> Vec<InstallerAsked> {
@@ -48,6 +58,9 @@ impl Default for RecordingInstaller {
 
 impl InstallerStart for RecordingInstaller {
     fn start(&self, installer: &Path, args: &[&str]) -> bool {
+        if let Some(during) = &self.during {
+            during(installer);
+        }
         self.asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -78,5 +91,17 @@ mod tests {
         let refused = RecordingInstaller::refusing();
         assert!(!refused.start(Path::new("setup.exe"), &[]));
         assert_eq!(refused.asked().len(), 1);
+    }
+
+    #[test]
+    fn what_runs_during_a_start_sees_the_installer_before_the_start_answers() {
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let during = std::sync::Arc::clone(&seen);
+        let started = RecordingInstaller::refusing().during_start(move |installer| {
+            during.lock().unwrap().push(installer.to_path_buf());
+        });
+        assert!(!started.start(Path::new("setup.exe"), &["/S"]));
+        assert_eq!(*seen.lock().unwrap(), [PathBuf::from("setup.exe")]);
+        assert_eq!(started.asked().len(), 1);
     }
 }

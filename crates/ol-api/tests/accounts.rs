@@ -144,7 +144,14 @@ fn the_vault_of_the_data_folder_opens_at_start_and_what_it_seals_reads_back() {
     backend.shut_down();
 
     let made: Vec<String> = files(&data_dir).difference(&before).cloned().collect();
-    assert_eq!(made, ["chromium/Local State"]);
+    assert_eq!(
+        made,
+        [
+            "backups/takeover/",
+            "backups/takeover/onelaunch.db",
+            "chromium/Local State"
+        ]
+    );
     let key = fs::read(local_state_path(&data_dir)).unwrap();
     let vault = OsCryptVault::open(&data_dir, &Reversible).unwrap();
     let read = passwords(&data_dir, &vault);

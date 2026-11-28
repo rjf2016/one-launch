@@ -64,9 +64,9 @@ The diagram above gives the layers. This table is the record: `cargo xtask check
 | `ol-ui` | `ol-api`, `ol-model`, `ol-runtime`, `ol-ui-kit` | `ol-platform-fake`, `ol-sim`, `ol-testkit` |
 | `ol-automation` | `ol-api`, `ol-model`, `ol-platform-fake`, `ol-ui-kit` | `ol-testkit` |
 | `ol-app` | `ol-api`, `ol-automation`, `ol-model`, `ol-net`, `ol-platform-api`, `ol-platform-fake`, `ol-platform-win`, `ol-replay`, `ol-runtime`, `ol-sim`, `ol-ui`, `ol-ui-kit` | `ol-testkit` |
-| `xtask` | none | none |
+| `xtask` | `ol-formats`, `ol-services` | none |
 
-In `ol-app`, `ol-automation` is behind the feature `automation`, and `ol-platform-fake`, `ol-sim` and `ol-replay` behind the feature `fake`.
+In `ol-app`, `ol-automation` is behind the feature `automation`, and `ol-platform-fake`, `ol-sim` and `ol-replay` behind the feature `fake`. In `xtask`, `ol-formats` and `ol-services` are behind the feature `release`, which only the owner's signing step turns on: it reads and checks a release manifest with the app's own code.
 
 ## Platform traits
 

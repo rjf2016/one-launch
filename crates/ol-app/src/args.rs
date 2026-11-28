@@ -1,11 +1,20 @@
 use std::path::PathBuf;
 
+use ol_api::install::{DataDirSource, data_dir_from_args};
+
+use crate::boxes::Boxes;
+
 const MOST: usize = 20_000;
 pub const RELAUNCHED: &str = "--relaunched";
+// The installer starts the copy it put in place with this; the Electron app reads nothing from it.
+pub const UPDATED: &str = "--updated";
+const NO_DATA_FOLDER: &str =
+    "Windows did not name the roaming AppData folder, so One Launch cannot find its data folder.";
 
 #[derive(Debug, PartialEq)]
 pub struct Args {
     pub data_dir: PathBuf,
+    pub data_dir_source: DataDirSource,
     pub check: Option<Check>,
     pub doctor: Option<DoctorVault>,
     pub relaunched: bool,
@@ -48,8 +57,80 @@ pub struct CapturePlan {
     pub focus: bool,
 }
 
+// Why a start was refused, and the box that says so, when one does.
+#[derive(Debug, PartialEq)]
+pub struct Refused {
+    pub problem: String,
+    pub shown: Option<Boxes>,
+}
+
+// A development build takes only what it knows and a data folder it is given. An installed build reads --data-dir= as the Electron app does, else runs on the real data folder, and ignores what it does not know, the capture and the probe among it: a windowed exe that refused an argument would just not start.
+pub fn for_build(
+    installed: bool,
+    arguments: &[String],
+    real_folder: impl FnOnce() -> Option<PathBuf>,
+) -> Result<Args, Refused> {
+    if !installed {
+        return Args::read(arguments).map_err(|problem| Refused {
+            problem,
+            shown: None,
+        });
+    }
+    let mut args = Args::read_installed(arguments);
+    let refused = |problem: String| Refused {
+        problem,
+        shown: Some(Boxes::for_run(&args)),
+    };
+    (args.data_dir, args.data_dir_source) = match data_dir_from_args(arguments) {
+        Ok(Some(folder)) => (PathBuf::from(folder), DataDirSource::Flag),
+        Ok(None) => match real_folder() {
+            Some(folder) => (folder, DataDirSource::Default),
+            None => return Err(refused(NO_DATA_FOLDER.to_owned())),
+        },
+        Err(error) => return Err(refused(error.to_string())),
+    };
+    Ok(args)
+}
+
+fn takes_a_value(name: &str) -> bool {
+    matches!(
+        name,
+        "--data-dir"
+            | "--capture"
+            | "--capture-size"
+            | "--capture-sweep"
+            | "--capture-row"
+            | "--capture-type"
+            | "--capture-keys"
+    ) || (cfg!(feature = "fake")
+        && matches!(
+            name,
+            "--fake-launchers" | "--fake-scenario" | "--fake-fixtures"
+        ))
+}
+
 impl Args {
+    #[cfg(test)]
     pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Self, String> {
+        Self::read(&arguments.collect::<Vec<_>>())
+    }
+
+    fn read_installed(arguments: &[String]) -> Self {
+        let given = |flag: &str| arguments.iter().any(|argument| argument == flag);
+        Self {
+            data_dir: PathBuf::new(),
+            data_dir_source: DataDirSource::Flag,
+            check: None,
+            doctor: given("--doctor").then_some(DoctorVault::OfThisUser),
+            relaunched: given(RELAUNCHED),
+            #[cfg(feature = "fake")]
+            fake: None,
+            #[cfg(not(feature = "fake"))]
+            real_launchers: false,
+        }
+    }
+
+    fn read(arguments: &[String]) -> Result<Self, String> {
         let (mut data_dir, mut file, mut probe) = (None, None, false);
         let (mut doctor, mut fake_vault) = (false, false);
         let mut plan = CapturePlan::default();
@@ -59,7 +140,10 @@ impl Args {
         let mut start_hidden = false;
         #[cfg(feature = "fake")]
         let (mut fake_folder, mut fake_scenario, mut fake_fixtures) = (None, None, None);
-        for argument in arguments {
+        for argument in arguments.iter().map(String::as_str) {
+            if argument == UPDATED {
+                continue;
+            }
             if argument == "--real-launchers" {
                 if cfg!(feature = "fake") {
                     return Err(
@@ -100,6 +184,9 @@ impl Args {
                     format!("unknown argument {argument}")
                 });
             };
+            if !takes_a_value(name) {
+                return Err(format!("unknown argument {name}"));
+            }
             if value.is_empty() {
                 return Err(format!("{name}= needs a value"));
             }
@@ -185,6 +272,7 @@ impl Args {
         };
         Ok(Self {
             data_dir,
+            data_dir_source: DataDirSource::Flag,
             check,
             doctor,
             relaunched,

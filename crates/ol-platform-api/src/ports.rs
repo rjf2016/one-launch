@@ -296,6 +296,24 @@ pub trait InstallerStart: Send + Sync {
     fn start(&self, installer: &Path, args: &[&str]) -> bool;
 }
 
+// The name of the current user's Run value; the uninstaller deletes the value of this name.
+pub const LOGIN_ITEM_NAME: &str = "OneLaunch";
+
+// Fixed words only: a failure never names the exe or the key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum LoginItemError {
+    #[error("Windows did not say whether One Launch starts at sign-in")]
+    Read,
+    #[error("Windows did not change whether One Launch starts at sign-in")]
+    Write,
+}
+
+// Whether Windows starts this copy at sign-in. Handed to Start with Windows and to nothing else, and only for a copy that may start with Windows.
+pub trait LoginItem: Send + Sync {
+    fn starts_at_login(&self) -> Result<bool, LoginItemError>;
+    fn set(&self, on: bool) -> Result<(), LoginItemError>;
+}
+
 // Everything a launcher adapter and the switch pipeline may touch on the machine.
 #[derive(Clone)]
 pub struct Platform {

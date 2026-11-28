@@ -20,6 +20,10 @@ use gpui::{
     size,
 };
 use ol_api::Backend;
+use ol_api::install::{
+    DataDirSource, INSTALL_LOCATION_VALUE, INSTALL_REGISTRY_KEY, InstallInput, InstallLocation,
+    UpdateUnavailable, declare_installed_build, update_availability,
+};
 use ol_api::library::HourClock;
 use ol_api::log::{Log, LogOptions, Logger, log_panics, register_windows_user};
 use ol_api::settings::{
@@ -27,8 +31,9 @@ use ol_api::settings::{
     display_for, fit, placement_from, start_hidden, window_after_play,
 };
 use ol_model::{SettingKey, Settings};
+use ol_platform_api::{Hive, RegistryReader};
 use ol_platform_api::{Shell as FolderShell, ShellError, WebPage};
-use ol_platform_win::data_folder::refuse_real_data_folder;
+use ol_platform_win::data_folder::{real_data_folder, refuse_real_data_folder};
 use ol_platform_win::dpapi::Dpapi;
 use ol_platform_win::instance::{self, Claim, Instance};
 use ol_platform_win::own_process;
@@ -37,12 +42,15 @@ use ol_platform_win::tray::{MenuEntry, Tray, TrayEvent};
 use ol_platform_win::window::AppWindow;
 use ol_platform_win::window::Display;
 use ol_ui::{
-    FilePicker, LibraryLoaded, Opening, Played, Presence, QuitAnyway, RestartToUpdate, Shell,
+    FilePicker, KeptRunning, LibraryLoaded, Opening, Played, Presence, QuitAnyway, RestartToUpdate,
+    Shell,
 };
 
 use crate::args::{Args, Check, DoctorVault};
 use crate::boxes::Boxes;
 
+// Open only in a build made on a GitHub-hosted runner by the release workflow: build.rs decides.
+include!(concat!(env!("OUT_DIR"), "/installed_build.rs"));
 const TITLE: &str = "One Launch";
 // As in the Electron app: no picture of a fake run can pass for a real one.
 #[cfg(feature = "fake")]
@@ -162,23 +170,30 @@ enum Net {
 }
 
 impl Net {
-    fn for_run(args: &Args) -> Self {
+    fn for_run(args: &Args, installed: bool) -> Self {
         #[cfg(not(feature = "fake"))]
-        if args.real_launchers && args.check.is_none() && args.doctor.is_none() {
+        if reaches_real_launchers(args, installed) {
             return Self::Internet;
         }
         #[cfg(feature = "fake")]
         if args.fake.is_some() && args.doctor.is_none() {
             return Self::InProcess;
         }
+        let _ = installed;
         Self::Nothing
     }
 }
 
-// The one place a run's backend is handed what its artwork lookups ask. `ol_net::HttpsClient` is named here and nowhere else in the app.
+// This PC's launchers: an installed build's own, or a development run's that asked for them; never beside a capture, a probe or --doctor.
 #[cfg(not(feature = "fake"))]
-fn hand_net(args: &Args, backend: &Backend) -> Option<Box<dyn FnOnce()>> {
-    if Net::for_run(args) == Net::Internet {
+fn reaches_real_launchers(args: &Args, installed: bool) -> bool {
+    (installed || args.real_launchers) && args.check.is_none() && args.doctor.is_none()
+}
+
+// The one place a run's backend is handed what its artwork lookups ask. `ol_net::HttpsClient` is named here and, for the release feed, in `real_updates`, and nowhere else in the app.
+#[cfg(not(feature = "fake"))]
+fn hand_net(args: &Args, installed: bool, backend: &Backend) -> Option<Box<dyn FnOnce()>> {
+    if Net::for_run(args, installed) == Net::Internet {
         backend.use_http(Arc::new(ol_net::HttpsClient::new()));
     }
     None
@@ -186,8 +201,8 @@ fn hand_net(args: &Args, backend: &Backend) -> Option<Box<dyn FnOnce()>> {
 
 // A build with the fake launchers has no way to the internet at all: its lookups are answered by the scenario's own, and the run says at its end what was asked.
 #[cfg(feature = "fake")]
-fn hand_net(args: &Args, backend: &Backend) -> Option<Box<dyn FnOnce()>> {
-    if Net::for_run(args) != Net::InProcess {
+fn hand_net(args: &Args, installed: bool, backend: &Backend) -> Option<Box<dyn FnOnce()>> {
+    if Net::for_run(args, installed) != Net::InProcess {
         return None;
     }
     // Each answer takes a moment, as a real one does, so "Fetching artwork" can be seen.
@@ -204,16 +219,22 @@ fn hand_net(args: &Args, backend: &Backend) -> Option<Box<dyn FnOnce()>> {
     }))
 }
 
-// What the updater reaches the world through. A copy the installer put in place is to get its real parts in a later piece; until then a build without the fake launchers hands it nothing, and every copy says it is off. A run on fake launchers whose scenario names a story is answered in this process, and its installer is recorded and never started.
+// What the updater reaches the world through. An installed build gets the real release feed and installer, except beside a capture, a probe or --doctor; a development build gets nothing, and says updates are off. A run on fake launchers whose scenario names a story is answered in this process, and its installer is recorded and never started.
 #[derive(Debug, PartialEq, Eq)]
 enum Updater {
+    #[cfg(not(feature = "fake"))]
+    Real,
     #[cfg(feature = "fake")]
     InProcess(ol_sim::updates::UpdateStory),
     Nothing,
 }
 
 impl Updater {
-    fn for_run(args: &Args, machine: &Machine) -> Self {
+    fn for_run(args: &Args, machine: &Machine, installed: bool) -> Self {
+        #[cfg(not(feature = "fake"))]
+        if installed && args.check.is_none() && args.doctor.is_none() {
+            return Self::Real;
+        }
         #[cfg(feature = "fake")]
         if let Machine::Fake(_, Some(feed)) = machine
             && args.fake.is_some()
@@ -221,7 +242,7 @@ impl Updater {
         {
             return Self::InProcess(feed.story);
         }
-        let _ = (args, machine);
+        let _ = (args, machine, installed);
         Self::Nothing
     }
 }
@@ -265,33 +286,86 @@ impl UpdatesRecorded {
 
 // The one place a run's backend is handed an updater kit.
 #[cfg(not(feature = "fake"))]
-fn hand_updates(args: &Args, machine: &Machine, _: &Backend) -> Option<UpdatesRecorded> {
-    match Updater::for_run(args, machine) {
+fn hand_updates(
+    args: &Args,
+    installed: bool,
+    copy: ThisCopy,
+    machine: &Machine,
+    backend: &Backend,
+) -> Option<UpdatesRecorded> {
+    match Updater::for_run(args, machine, installed) {
+        Updater::Real => {
+            backend.use_updates(real_updates(
+                copy,
+                ol_platform_win::data_folder::updater_pending_folder(),
+            ));
+            None
+        }
         Updater::Nothing => None,
     }
 }
 
+// The release feed over HTTPS, the installer started for real, and the keys the releases are signed with.
+#[cfg(not(feature = "fake"))]
+fn real_updates(copy: ThisCopy, pending: Option<PathBuf>) -> ol_api::updates::UpdatesKit {
+    use ol_api::updates::{SleepingTimer, UpdatesKit, release_keys};
+
+    let clock: Arc<dyn ol_platform_api::Clock> = Arc::new(ol_platform_win::clock::SystemClock);
+    let (pending, this_copy) = pending_and_copy(copy, pending);
+    UpdatesKit {
+        http: Arc::new(ol_net::HttpsClient::new()),
+        installer: Arc::new(ol_platform_win::installer::WindowsInstallerStart::new()),
+        timer: Arc::new(SleepingTimer::new(Arc::clone(&clock))),
+        clock,
+        pending,
+        keys: release_keys(),
+        this_copy,
+    }
+}
+
+// Without a folder to download to, the copy cannot update.
+#[cfg(not(feature = "fake"))]
+fn pending_and_copy(copy: ThisCopy, pending: Option<PathBuf>) -> (PathBuf, ThisCopy) {
+    match pending {
+        Some(pending) => (pending, copy),
+        None => (PathBuf::new(), Err(UpdateUnavailable::NotInstalled)),
+    }
+}
+
 #[cfg(feature = "fake")]
-fn hand_updates(args: &Args, machine: &Machine, backend: &Backend) -> Option<UpdatesRecorded> {
+fn hand_updates(
+    args: &Args,
+    installed: bool,
+    _: ThisCopy,
+    machine: &Machine,
+    backend: &Backend,
+) -> Option<UpdatesRecorded> {
     use ol_api::updates::{InstallerStart, SleepingTimer, TrustedKey, UpdateHttp, UpdatesKit};
-    use ol_sim::updates::{release_key, respond};
+    use ol_sim::updates::FakeFeed;
 
     let (Updater::InProcess(story), Machine::Fake(_, Some(feed))) =
-        (Updater::for_run(args, machine), machine)
+        (Updater::for_run(args, machine, installed), machine)
     else {
         return None;
     };
+    let release = match FakeFeed::new() {
+        Ok(release) => release,
+        Err(error) => {
+            println!("OneLaunch: updates: {error}");
+            return None;
+        }
+    };
+    let (id, spki) = release.release_key();
     let clock = Arc::clone(&feed.clock);
     // Each answer takes a moment, as a real one does, so "Checking…" can be seen.
     let http = Arc::new(ol_platform_fake::update_http::ScriptedUpdates::new({
         let clock = Arc::clone(&clock);
         move |request| {
             std::thread::sleep(FAKE_ANSWER);
-            respond(story, VERSION, &clock, request)
+            release.respond(story, VERSION, &clock, request)
         }
     }));
     let installer = Arc::new(ol_platform_fake::RecordingInstaller::new());
-    let (id, spki) = release_key();
     backend.use_updates(UpdatesKit {
         http: Arc::clone(&http) as Arc<dyn UpdateHttp>,
         installer: Arc::clone(&installer) as Arc<dyn InstallerStart>,
@@ -310,6 +384,108 @@ fn hand_updates(args: &Args, machine: &Machine, backend: &Backend) -> Option<Upd
         story.name()
     );
     Some(UpdatesRecorded { http, installer })
+}
+
+// Which copy this is, as the updater and Start with Windows need it.
+type ThisCopy = Result<(), UpdateUnavailable>;
+
+// Worked out once at start. A development build is told so without anything being read: not the exe's path, not the registry.
+fn which_copy(
+    installed: bool,
+    source: DataDirSource,
+    exe: impl FnOnce() -> Option<PathBuf>,
+    file_exists: &dyn Fn(&str) -> bool,
+    install_location: &dyn Fn() -> InstallLocation,
+) -> ThisCopy {
+    if !installed {
+        return Err(UpdateUnavailable::Development);
+    }
+    let exe = exe();
+    let Some(exe_path) = exe.as_deref().and_then(Path::to_str) else {
+        return Err(UpdateUnavailable::NotInstalled);
+    };
+    update_availability(
+        false,
+        &InstallInput {
+            installed_build: installed,
+            data_dir_source: source,
+            exe_path,
+            file_exists,
+            install_location,
+        },
+    )
+}
+
+// The installer's InstallLocation under this user's key.
+fn install_location(registry: &dyn RegistryReader) -> InstallLocation {
+    match registry.get_string(Hive::Hkcu, INSTALL_REGISTRY_KEY, INSTALL_LOCATION_VALUE) {
+        Ok(Some(location)) => InstallLocation::Found(location),
+        Ok(None) => InstallLocation::Missing,
+        Err(_) => InstallLocation::Unreadable,
+    }
+}
+
+fn this_copy(installed: bool, source: DataDirSource) -> ThisCopy {
+    which_copy(
+        installed,
+        source,
+        || std::env::current_exe().ok(),
+        &|path| Path::new(path).exists(),
+        &|| install_location(&ol_platform_win::registry::WindowsRegistry),
+    )
+}
+
+// What Start with Windows writes to. An installed build's is this user's Run value, never beside a capture, a probe or --doctor; a run on fake launchers keeps it in this process, as the Electron app's fake does; any other run has none, and the row stays unavailable.
+#[derive(Debug, PartialEq, Eq)]
+enum StartWithWindows {
+    #[cfg(not(feature = "fake"))]
+    ThisUser,
+    #[cfg(feature = "fake")]
+    InMemory,
+    Nothing,
+}
+
+impl StartWithWindows {
+    fn for_run(args: &Args, installed: bool) -> Self {
+        #[cfg(not(feature = "fake"))]
+        if installed && args.check.is_none() && args.doctor.is_none() {
+            return Self::ThisUser;
+        }
+        #[cfg(feature = "fake")]
+        if args.fake.is_some() {
+            return Self::InMemory;
+        }
+        let _ = (args, installed);
+        Self::Nothing
+    }
+}
+
+fn hand_login_item(args: &Args, installed: bool, copy: ThisCopy, backend: &Backend, log: &Log) {
+    match StartWithWindows::for_run(args, installed) {
+        #[cfg(not(feature = "fake"))]
+        StartWithWindows::ThisUser => {
+            let item = std::env::current_exe()
+                .map_err(|_| "Windows did not give the path of One Launch".to_owned())
+                .and_then(|exe| {
+                    ol_platform_win::login_item::WindowsLoginItem::for_this_user(&exe)
+                        .map_err(|refused| refused.to_string())
+                });
+            match item {
+                Ok(item) => backend.use_login_item(Arc::new(item), copy),
+                Err(why) => log
+                    .child("autostart")
+                    .warn(&format!("Start with Windows is not available: {why}"), ()),
+            }
+        }
+        #[cfg(feature = "fake")]
+        StartWithWindows::InMemory => {
+            let _ = copy;
+            backend.use_login_item(Arc::new(ol_platform_fake::MemoryLoginItem::new()), Ok(()));
+        }
+        StartWithWindows::Nothing => {
+            let _ = (copy, backend, log);
+        }
+    }
 }
 
 // The one place a run's backend is handed its shell. Answers the recording shell when that is the one given.
@@ -392,6 +568,30 @@ fn report_picks(picker: &FilePicker) {
     }
 }
 
+// Which ask the app's quit answers. An installer's ask stands until Keep running is answered, so whatever quits the app meanwhile answers it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum QuitFor {
+    #[default]
+    TheUser,
+    AnInstaller,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Heard {
+    AskedFromOutside,
+    KeptRunning,
+    RestartToUpdate,
+}
+
+impl QuitFor {
+    const fn after(heard: Heard) -> Self {
+        match heard {
+            Heard::AskedFromOutside => Self::AnInstaller,
+            Heard::KeptRunning | Heard::RestartToUpdate => Self::TheUser,
+        }
+    }
+}
+
 // What the window's close, the tray and the end of a Play act on: the settings that decide them, kept as the backend reports each change.
 struct Life {
     backend: Backend,
@@ -401,6 +601,7 @@ struct Life {
     close_to_tray: Cell<bool>,
     hide_to_tray: Cell<bool>,
     quitting: Cell<bool>,
+    quit_for: Rc<Cell<QuitFor>>,
     // "Quit anyway" was answered: the switch is being stopped, and the app quits when it has.
     stopping: Cell<bool>,
     quiet: bool,
@@ -428,24 +629,46 @@ enum Machine {
 }
 
 fn main() -> ExitCode {
-    let args = match Args::parse(std::env::args().skip(1)) {
-        Ok(args) => args,
-        Err(problem) => {
-            eprintln!("OneLaunch: {problem}");
-            return ExitCode::from(2);
-        }
-    };
-    // Before anything is opened, made or read: the installed app's own folder is not for this build, and a capture is the other path it writes to.
+    // Before any window or tray icon, as the Electron app does in every run.
+    own_process::set_app_user_model_id();
+    launch(INSTALLED)
+}
+
+// The paths a run writes to that are held to the rule of the data folder. An installed build runs on the real data folder: only its capture is held to it.
+fn guarded(args: &Args, installed: bool) -> Vec<(&'static str, &Path)> {
     let capture = match &args.check {
         Some(Check::Capture(plan)) => Some(("--capture", plan.file.as_path())),
         _ => None,
     };
-    let written = [
-        Some(("--data-dir", args.data_dir.as_path())),
-        capture,
-        fake_folder(&args),
-    ];
-    for (argument, path) in written.into_iter().flatten() {
+    let data_dir = (!installed).then_some(("--data-dir", args.data_dir.as_path()));
+    [data_dir, capture, fake_folder(args)]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+// The Build row and the log's `starting` line take their word from this alone, so it comes before the backend starts.
+fn declare_build(installed: bool, declare: impl FnOnce()) {
+    if installed {
+        declare();
+    }
+}
+
+fn launch(installed: bool) -> ExitCode {
+    declare_build(installed, declare_installed_build);
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let args = match args::for_build(installed, &arguments, real_data_folder) {
+        Ok(args) => args,
+        Err(refused) => {
+            eprintln!("OneLaunch: {}", refused.problem);
+            if let Some(boxes) = refused.shown {
+                boxes::refused(boxes, &refused.problem);
+            }
+            return ExitCode::from(2);
+        }
+    };
+    // Before anything is opened, made or read: the installed app's own folder is not for a development build, and a capture is the other path it writes to.
+    for (argument, path) in guarded(&args, installed) {
         if let Err(refusal) = refuse_real_data_folder(argument, path) {
             eprintln!("OneLaunch: {refusal}");
             return ExitCode::from(2);
@@ -462,7 +685,7 @@ fn main() -> ExitCode {
     let logger = open_log(&args.data_dir);
     boxes::watch(boxes, &args.data_dir);
     let data_dir = args.data_dir.clone();
-    let (exit, failure) = run(args, &logger, Rc::clone(&instance));
+    let (exit, failure) = run(args, installed, &logger, Rc::clone(&instance));
     logger.close(LOG_CLOSE);
     if let Some(reason) = failure {
         boxes::could_not_start(boxes, &reason, &data_dir);
@@ -531,9 +754,14 @@ fn open_log(data_dir: &Path) -> Arc<Logger> {
     logger
 }
 
-fn run(args: Args, logger: &Arc<Logger>, instance: Rc<Instance>) -> (ExitCode, Option<String>) {
+fn run(
+    args: Args,
+    installed: bool,
+    logger: &Arc<Logger>,
+    instance: Rc<Instance>,
+) -> (ExitCode, Option<String>) {
     // Started first: the database opens on its own thread while the window is being made.
-    let (backend, machine) = match start_backend(&args, &logger.log()) {
+    let (backend, machine) = match start_backend(&args, installed, &logger.log()) {
         Ok(started) => started,
         Err(problem) => {
             eprintln!("OneLaunch: {problem:#}");
@@ -544,11 +772,14 @@ fn run(args: Args, logger: &Arc<Logger>, instance: Rc<Instance>) -> (ExitCode, O
     boxes::attach(backend.clone(), Arc::clone(logger));
     let heard = use_clipboard(Board::for_run(&args).give(), &backend);
     let _recorded = hand_shell(&args, &backend);
-    let asked = hand_net(&args, &backend);
-    let updated = hand_updates(&args, &machine, &backend);
+    let copy = this_copy(installed, args.data_dir_source);
+    hand_login_item(&args, installed, copy, &backend, &logger.log());
+    let asked = hand_net(&args, installed, &backend);
+    let updated = hand_updates(&args, installed, copy, &machine, &backend);
     let picker = Rc::new(RefCell::new(None));
     let failed = Rc::new(Cell::new(false));
     let failure = Rc::new(RefCell::new(None));
+    let quit_for = Rc::new(Cell::new(QuitFor::default()));
     let tray = TraySlot::default();
     gpui_platform::application()
         .with_assets(ol_ui::Assets)
@@ -558,6 +789,7 @@ fn run(args: Args, logger: &Arc<Logger>, instance: Rc<Instance>) -> (ExitCode, O
                 machine,
                 failed: failed.clone(),
                 failure: Rc::clone(&failure),
+                quit_for: Rc::clone(&quit_for),
                 tray: tray.clone(),
                 instance,
             };
@@ -575,6 +807,9 @@ fn run(args: Args, logger: &Arc<Logger>, instance: Rc<Instance>) -> (ExitCode, O
         backend.window_log().tray_removed();
     }
     backend.shut_down();
+    if quit_for.get() == QuitFor::AnInstaller {
+        backend.update_quit_asked_from_outside();
+    }
     // A run that could not start installs nothing. A capture or a probe the app quit before its report still exits with 1, but the app itself did not fail.
     backend.install_at_quit(i32::from(failure.borrow().is_some()));
     if let Some(heard) = heard {
@@ -630,8 +865,8 @@ fn fake_folder(_: &Args) -> Option<(&'static str, &Path)> {
 }
 
 #[cfg(not(feature = "fake"))]
-fn start_backend(args: &Args, log: &Log) -> anyhow::Result<(Backend, Machine)> {
-    if !args.real_launchers {
+fn start_backend(args: &Args, installed: bool, log: &Log) -> anyhow::Result<(Backend, Machine)> {
+    if !reaches_real_launchers(args, installed) {
         return Ok((
             Backend::logging_to(log.clone()).start_with_vault_of_data_folder(
                 args.data_dir.clone(),
@@ -686,7 +921,7 @@ fn real_launchers() -> ol_api::launchers::Launchers {
 }
 
 #[cfg(feature = "fake")]
-fn start_backend(args: &Args, log: &Log) -> anyhow::Result<(Backend, Machine)> {
+fn start_backend(args: &Args, _: bool, log: &Log) -> anyhow::Result<(Backend, Machine)> {
     let Some(machine) = &args.fake else {
         return Ok((
             Backend::logging_to(log.clone()).start_with_vault_of_data_folder(
@@ -706,6 +941,7 @@ struct Start {
     machine: Machine,
     failed: Rc<Cell<bool>>,
     failure: Rc<RefCell<Option<String>>>,
+    quit_for: Rc<Cell<QuitFor>>,
     tray: TraySlot,
     instance: Rc<Instance>,
 }
@@ -739,6 +975,7 @@ fn start(args: Args, started: Start, cx: &mut App) {
             machine,
             failed,
             failure,
+            quit_for,
             tray,
             instance,
         } = started;
@@ -771,6 +1008,7 @@ fn start(args: Args, started: Start, cx: &mut App) {
                     settings,
                     title,
                     failed: failed.clone(),
+                    quit_for,
                     tray,
                     instance,
                 },
@@ -803,6 +1041,7 @@ struct Opened {
     settings: Settings,
     title: &'static str,
     failed: Rc<Cell<bool>>,
+    quit_for: Rc<Cell<QuitFor>>,
     tray: TraySlot,
     instance: Rc<Instance>,
 }
@@ -864,6 +1103,7 @@ fn open(args: Args, opened: Opened, cx: &mut App) -> anyhow::Result<()> {
         settings,
         title,
         failed,
+        quit_for,
         tray,
         instance,
     } = opened;
@@ -923,6 +1163,7 @@ fn open(args: Args, opened: Opened, cx: &mut App) -> anyhow::Result<()> {
         close_to_tray: Cell::new(SettingKey::WindowCloseToTray.default_on()),
         hide_to_tray: Cell::new(SettingKey::PlayHideToTray.default_on()),
         quitting: Cell::new(false),
+        quit_for,
         stopping: Cell::new(false),
         quiet,
         pending_maximize: Cell::new(maximized && !maximize_now),
@@ -949,6 +1190,14 @@ fn open(args: Args, opened: Opened, cx: &mut App) -> anyhow::Result<()> {
         }));
     }
     {
+        let (life, cx) = (Rc::clone(&life), cx.to_async());
+        instance.on_quit_asked_from_outside(move || {
+            life.quit_for.set(QuitFor::after(Heard::AskedFromOutside));
+            let life = Rc::clone(&life);
+            cx.spawn(async move |cx| request_quit(&life, cx)).detach();
+        });
+    }
+    {
         let tray = tray.clone();
         boxes::on_window_thread_end(move || {
             if let Ok(mut held) = tray.try_borrow_mut() {
@@ -961,10 +1210,16 @@ fn open(args: Args, opened: Opened, cx: &mut App) -> anyhow::Result<()> {
         move |_, _: &QuitAnyway, cx| quit_after_the_switch(&life, cx)
     })
     .detach();
+    cx.subscribe(&shell, {
+        let life = Rc::clone(&life);
+        move |_, _: &KeptRunning, _| life.quit_for.set(QuitFor::after(Heard::KeptRunning))
+    })
+    .detach();
     // Restart to update quits for real, whatever Minimize to System Tray says; the installer is started at the end of `run`.
     cx.subscribe(&shell, {
         let life = Rc::clone(&life);
         move |_, _: &RestartToUpdate, cx| {
+            life.quit_for.set(QuitFor::after(Heard::RestartToUpdate));
             life.quitting.set(true);
             let life = Rc::clone(&life);
             cx.spawn(async move |cx| quit_app(&life, cx)).detach();
@@ -1317,6 +1572,44 @@ mod tests {
         Board::for_run(&Args::parse(arguments).unwrap())
     }
 
+    fn quit_for(heard: &[Heard]) -> QuitFor {
+        heard
+            .iter()
+            .fold(QuitFor::default(), |_, heard| QuitFor::after(*heard))
+    }
+
+    #[test]
+    fn a_quit_answers_an_installer_from_its_ask_until_keep_running_or_restart_to_update() {
+        assert_eq!(quit_for(&[]), QuitFor::TheUser);
+        assert_eq!(quit_for(&[Heard::AskedFromOutside]), QuitFor::AnInstaller);
+        assert_eq!(
+            quit_for(&[Heard::AskedFromOutside, Heard::KeptRunning]),
+            QuitFor::TheUser
+        );
+        assert_eq!(
+            quit_for(&[
+                Heard::AskedFromOutside,
+                Heard::KeptRunning,
+                Heard::AskedFromOutside
+            ]),
+            QuitFor::AnInstaller
+        );
+        assert_eq!(
+            quit_for(&[
+                Heard::AskedFromOutside,
+                Heard::KeptRunning,
+                Heard::RestartToUpdate
+            ]),
+            QuitFor::TheUser
+        );
+        assert_eq!(
+            quit_for(&[Heard::AskedFromOutside, Heard::RestartToUpdate]),
+            QuitFor::TheUser
+        );
+        assert_eq!(quit_for(&[Heard::KeptRunning]), QuitFor::TheUser);
+        assert_eq!(quit_for(&[Heard::RestartToUpdate]), QuitFor::TheUser);
+    }
+
     #[test]
     fn a_capture_or_a_probe_never_gets_the_windows_clipboard() {
         let checks: [&[&str]; 6] = [
@@ -1410,25 +1703,28 @@ mod tests {
         let scratch = ol_testkit::Scratch::new("app-net");
         for check in checks {
             let args = parsed(check);
-            assert_eq!(Net::for_run(&args), Net::Nothing, "{check:?}");
+            assert_eq!(Net::for_run(&args, false), Net::Nothing, "{check:?}");
             let backend = Backend::start(scratch.join("data"), VERSION);
-            assert!(hand_net(&args, &backend).is_none(), "{check:?}");
+            assert!(hand_net(&args, false, &backend).is_none(), "{check:?}");
             let refused = block_on(backend.refresh_artwork(None, true))
                 .expect_err("a run that is handed nothing looks nothing up");
             assert_eq!(refused.code, "UNAVAILABLE", "{check:?}");
             backend.shut_down();
         }
-        assert_eq!(Net::for_run(&parsed(&["--doctor"])), Net::Nothing);
-        assert_eq!(Net::for_run(&parsed(&[])), Net::Nothing);
+        assert_eq!(Net::for_run(&parsed(&["--doctor"]), false), Net::Nothing);
+        assert_eq!(Net::for_run(&parsed(&[]), false), Net::Nothing);
 
         #[cfg(not(feature = "fake"))]
         {
-            assert_eq!(Net::for_run(&parsed(&["--real-launchers"])), Net::Internet);
+            assert_eq!(
+                Net::for_run(&parsed(&["--real-launchers"]), false),
+                Net::Internet
+            );
             for check in checks {
                 // No argument list gives this: the parser refuses --real-launchers beside a capture or a probe. Were it ever to let one through, the run is still handed nothing.
                 let mut forged = parsed(check);
                 forged.real_launchers = true;
-                assert_eq!(Net::for_run(&forged), Net::Nothing, "{check:?}");
+                assert_eq!(Net::for_run(&forged, false), Net::Nothing, "{check:?}");
                 let arguments = [r"--data-dir=D:\scratch\data", "--real-launchers"]
                     .iter()
                     .chain(check)
@@ -1446,9 +1742,9 @@ mod tests {
             for check in checks {
                 let with_fakes: Vec<&str> = check.iter().chain(&fake).copied().collect();
                 let args = parsed(&with_fakes);
-                assert_eq!(Net::for_run(&args), Net::InProcess, "{check:?}");
+                assert_eq!(Net::for_run(&args, false), Net::InProcess, "{check:?}");
                 let backend = Backend::start(scratch.join("data"), VERSION);
-                let asked = hand_net(&args, &backend);
+                let asked = hand_net(&args, false, &backend);
                 assert!(asked.is_some(), "{check:?}");
                 assert_eq!(block_on(backend.refresh_artwork(None, true)), Ok(0));
                 backend.shut_down();
@@ -1612,9 +1908,12 @@ mod tests {
         runs.push(parsed(&["--doctor"]));
         let scratch = ol_testkit::Scratch::new("app-updates");
         for args in runs {
-            assert_eq!(Updater::for_run(&args, &Machine::None), Updater::Nothing);
+            assert_eq!(
+                Updater::for_run(&args, &Machine::None, false),
+                Updater::Nothing
+            );
             let backend = Backend::start(scratch.join("data"), VERSION);
-            assert!(hand_updates(&args, &Machine::None, &backend).is_none());
+            assert!(hand_updates(&args, false, DEVELOPMENT, &Machine::None, &backend).is_none());
             assert_eq!(
                 block_on(backend.update_status_now()),
                 Ok(UpdateStatus::Unavailable(UpdateUnavailable::Development))
@@ -1660,40 +1959,49 @@ mod tests {
             let args = parsed(&with_fakes);
             for told in UpdateStory::ALL {
                 assert_eq!(
-                    Updater::for_run(&args, &story(told)),
+                    Updater::for_run(&args, &story(told), false),
                     Updater::InProcess(told),
                     "{set:?}"
                 );
             }
-            assert_eq!(Updater::for_run(&args, &untold), Updater::Nothing);
-            assert_eq!(Updater::for_run(&args, &Machine::None), Updater::Nothing);
+            assert_eq!(Updater::for_run(&args, &untold, false), Updater::Nothing);
+            assert_eq!(
+                Updater::for_run(&args, &Machine::None, false),
+                Updater::Nothing
+            );
             let mut doctor = parsed(&with_fakes);
             doctor.doctor = Some(DoctorVault::OfTheFixtures);
             assert_eq!(
-                Updater::for_run(&doctor, &story(UpdateStory::Ready)),
+                Updater::for_run(&doctor, &story(UpdateStory::Ready), false),
                 Updater::Nothing
             );
             assert_eq!(
-                Updater::for_run(&parsed(set), &story(UpdateStory::Ready)),
+                Updater::for_run(&parsed(set), &story(UpdateStory::Ready), false),
                 Updater::Nothing
             );
         }
         assert_eq!(
-            Updater::for_run(&parsed(&["--doctor"]), &Machine::None),
+            Updater::for_run(&parsed(&["--doctor"]), &Machine::None, false),
             Updater::Nothing
         );
 
         let scratch = ol_testkit::Scratch::new("app-updates-fake");
         let args = parsed(&fake);
         let backend = Backend::start(scratch.join("untold"), VERSION);
-        assert!(hand_updates(&args, &untold, &backend).is_none());
+        assert!(hand_updates(&args, false, DEVELOPMENT, &untold, &backend).is_none());
         assert!(!a_kit_was_handed_before(&backend));
         backend.shut_down();
 
         let backend = Backend::start(scratch.join("data"), VERSION);
         let changes = backend.update_changes();
-        let recorded = hand_updates(&args, &story(UpdateStory::Ready), &backend)
-            .expect("a story is handed a kit");
+        let recorded = hand_updates(
+            &args,
+            false,
+            DEVELOPMENT,
+            &story(UpdateStory::Ready),
+            &backend,
+        )
+        .expect("a story is handed a kit");
         assert!(a_kit_was_handed_before(&backend));
         let until = std::time::Instant::now() + Duration::from_secs(30);
         loop {
@@ -1823,5 +2131,760 @@ mod tests {
             ]),
             Board::Windows
         );
+    }
+
+    const DEVELOPMENT: ThisCopy = Err(UpdateUnavailable::Development);
+    const REAL: &str = r"D:\fake-real\OneLaunch";
+    const CHECKS: [&[&str]; 6] = [
+        &[r"--capture=D:\scratch\shot.png"],
+        &[r"--capture=D:\scratch\shot.png", "--capture-keys=enter"],
+        &[r"--capture=D:\scratch\shot.png", "--capture-size=960x600"],
+        &[r"--capture=D:\scratch\shot.png", "--capture-focus"],
+        &[r"--capture=D:\scratch\shot.png", "--capture-type=abc"],
+        &["--probe"],
+    ];
+
+    fn started(arguments: &[&str], installed: bool) -> Result<Args, args::Refused> {
+        started_on(arguments, installed, Some(REAL))
+    }
+
+    fn started_on(
+        arguments: &[&str],
+        installed: bool,
+        real: Option<&str>,
+    ) -> Result<Args, args::Refused> {
+        let arguments: Vec<String> = arguments
+            .iter()
+            .map(|argument| (*argument).to_owned())
+            .collect();
+        args::for_build(installed, &arguments, || real.map(PathBuf::from))
+    }
+
+    #[test]
+    fn this_very_build_is_not_an_installed_one() {
+        const { assert!(!INSTALLED, "the tests are built with the latch open") };
+    }
+
+    #[test]
+    fn only_an_installed_build_declares_itself_one() {
+        for installed in [true, false] {
+            let declared = Cell::new(0);
+            declare_build(installed, || declared.set(declared.get() + 1));
+            assert_eq!(declared.get(), u8::from(installed), "{installed}");
+        }
+    }
+
+    // build.rs writes the latch's answer to a file of its own, and only main.rs includes it; no cfg carries it, so no compiler flag can open it.
+    #[test]
+    fn the_latch_is_read_in_one_place() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let word = ["install", "ed"].concat();
+        let generated = latch::GENERATED;
+        let include = [
+            "include!(concat!(env!(\"OUT_",
+            "DIR\"),\"/",
+            generated,
+            "\"));",
+        ]
+        .concat();
+        let mut cfgs = Vec::new();
+        let mut includes = Vec::new();
+        let mut folders = vec![root.join("crates")];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if !path.ends_with("target") {
+                        folders.push(path);
+                    }
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let name = path.strip_prefix(&root).unwrap().to_string_lossy();
+                    let name = name.replace('\\', "/");
+                    if cfg_names(&text, &word) {
+                        cfgs.push(name.clone());
+                    }
+                    let tight: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+                    for _ in 0..tight.matches(&include).count() {
+                        includes.push(name.clone());
+                    }
+                }
+            }
+        }
+        assert_eq!(cfgs, Vec::<String>::new());
+        assert_eq!(includes, ["crates/ol-app/src/main.rs"]);
+    }
+
+    // Whether a cfg, cfg! or cfg_attr anywhere in the text names the word as a bare name, however it is spaced.
+    fn cfg_names(text: &str, word: &str) -> bool {
+        let chars: Vec<char> = text.chars().collect();
+        let mut at = 0;
+        while at + 3 <= chars.len() {
+            if chars[at..at + 3] != ['c', 'f', 'g'] {
+                at += 1;
+                continue;
+            }
+            let mut next = at + 3;
+            if chars.get(next) == Some(&'!') {
+                next += 1;
+            } else if chars[next..].starts_with(&['_', 'a', 't', 't', 'r']) {
+                next += 5;
+            }
+            while chars.get(next).is_some_and(|c| c.is_whitespace()) {
+                next += 1;
+            }
+            at += 3;
+            if chars.get(next) != Some(&'(') {
+                continue;
+            }
+            let (mut depth, mut quoted, mut name) = (0_usize, false, String::new());
+            for &c in &chars[next..] {
+                if c.is_alphanumeric() || c == '_' {
+                    name.push(c);
+                    continue;
+                }
+                if !quoted && name == word {
+                    return true;
+                }
+                name.clear();
+                match c {
+                    '"' => quoted = !quoted,
+                    '(' if !quoted => depth += 1,
+                    ')' if !quoted => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn a_cfg_naming_the_latch_is_found_however_it_is_spaced() {
+        let word = ["install", "ed"].concat();
+        for found in [
+            "#[cfg(W)]",
+            "cfg!(W)",
+            "#[cfg_attr(W, allow(x))]",
+            "#[cfg ( W )]",
+            "cfg!\n(\n  W\n)",
+            "#[cfg(all(feature = \"fake\", W))]",
+            "#[cfg(not(any(test, W)))]",
+            "#[cfg_attr( not( W ), x)]",
+        ] {
+            assert!(cfg_names(&found.replace('W', &word), &word), "{found}");
+        }
+        for clean in [
+            "#[cfg(test)]",
+            "#[cfg(feature = \"W\")]",
+            "let W = cfg!(test);",
+            "fn W() {}",
+            "#[cfg(not(feature = \"fake\"))] fn W()",
+            "#[cfg(Wx)]",
+        ] {
+            assert!(!cfg_names(&clean.replace('W', &word), &word), "{clean}");
+        }
+    }
+
+    #[test]
+    fn a_development_build_starts_as_before_and_takes_updated() {
+        let data = r"--data-dir=D:\scratch\data";
+        let mut sets: Vec<Vec<&str>> = vec![vec![], vec!["--updated"], vec!["--start-hidden"]];
+        sets.extend(CHECKS.iter().map(|check| check.to_vec()));
+        sets.push(vec!["--doctor"]);
+        for set in sets {
+            let arguments: Vec<&str> = [data].into_iter().chain(set.iter().copied()).collect();
+            let args = started(&arguments, false).unwrap_or_else(|refused| panic!("{refused:?}"));
+            assert_eq!(args.data_dir, PathBuf::from(r"D:\scratch\data"), "{set:?}");
+            assert_eq!(args.data_dir_source, DataDirSource::Flag, "{set:?}");
+            assert_eq!(Net::for_run(&args, false), Net::Nothing, "{set:?}");
+            assert_eq!(
+                Updater::for_run(&args, &Machine::None, false),
+                Updater::Nothing,
+                "{set:?}"
+            );
+            assert_eq!(
+                StartWithWindows::for_run(&args, false),
+                StartWithWindows::Nothing,
+                "{set:?}"
+            );
+            #[cfg(not(feature = "fake"))]
+            assert!(!reaches_real_launchers(&args, false), "{set:?}");
+            assert!(
+                guarded(&args, false)
+                    .iter()
+                    .any(|(argument, path)| *argument == "--data-dir"
+                        && *path == Path::new(r"D:\scratch\data")),
+                "{set:?}"
+            );
+        }
+        assert!(started(&[data, "--updated", "--probe"], false).is_ok());
+        for refused in [
+            &[][..],
+            &["--updated"],
+            &[data, "--frobnicate"],
+            &[data, "--squirrel-firstrun"],
+            &[data, "--updated=1"],
+            &["--data-dir=scratch"],
+            &["--data-dir="],
+            &[data, "proof"],
+        ] {
+            let refused = started(refused, false).expect_err("refused");
+            assert_eq!(refused.shown, None, "{}", refused.problem);
+        }
+        let twice = started(
+            &[r"--data-dir=D:\scratch\a", r"--data-dir=D:\scratch\b"],
+            false,
+        )
+        .unwrap();
+        assert_eq!(twice.data_dir, PathBuf::from(r"D:\scratch\b"));
+        let drive = started(&[r"--data-dir=D:\"], false).unwrap();
+        assert_eq!(drive.data_dir, PathBuf::from(r"D:\"));
+        #[cfg(not(feature = "fake"))]
+        {
+            let asked = started(&[data, "--real-launchers"], false).unwrap();
+            assert!(reaches_real_launchers(&asked, false));
+            assert_eq!(Net::for_run(&asked, false), Net::Internet);
+            assert_eq!(
+                Updater::for_run(&asked, &Machine::None, false),
+                Updater::Nothing
+            );
+            assert_eq!(
+                StartWithWindows::for_run(&asked, false),
+                StartWithWindows::Nothing
+            );
+        }
+    }
+
+    #[test]
+    fn an_installed_build_reads_the_data_folder_as_the_electron_app_and_ignores_the_unknown() {
+        let mut unknown: Vec<&[&str]> = vec![
+            &[],
+            &["--updated"],
+            &["--updated", "/S", "--force-run"],
+            &["--frobnicate"],
+            &["--squirrel-firstrun", "proof"],
+            &["--start-hidden=1", "--capture-speed=3", "--probe=1"],
+            &["--data-dir", r"D:\scratch\data"],
+            &[r"--Data-Dir=D:\scratch\data"],
+        ];
+        if cfg!(not(feature = "fake")) {
+            unknown.push(&[r"--fake-launchers=D:\x", "--fake-vault"]);
+        }
+        for set in unknown {
+            let args = started(set, true).unwrap_or_else(|refused| panic!("{set:?}: {refused:?}"));
+            assert_eq!(args.data_dir, PathBuf::from(REAL), "{set:?}");
+            assert_eq!(args.data_dir_source, DataDirSource::Default, "{set:?}");
+            assert_eq!(args.check, None, "{set:?}");
+            assert!(guarded(&args, true).is_empty(), "{set:?}");
+        }
+        let hidden = started(&["--start-hidden", "--updated"], true).unwrap();
+        assert_eq!(hidden.data_dir_source, DataDirSource::Default);
+
+        for flagged in [
+            &[r"--data-dir=D:\scratch\data"][..],
+            &[r"--data-dir=D:\scratch\data\"],
+            &[r"--data-dir= D:\scratch\data "],
+            &[r"--data-dir=D:\scratch\data", r"--data-dir=D:\scratch\data"],
+            &["--updated", r"--data-dir=D:\scratch\.\data"],
+        ] {
+            let args = started(flagged, true).unwrap_or_else(|refused| panic!("{refused:?}"));
+            assert_eq!(
+                args.data_dir,
+                PathBuf::from(r"D:\scratch\data"),
+                "{flagged:?}"
+            );
+            assert_eq!(args.data_dir_source, DataDirSource::Flag, "{flagged:?}");
+            assert!(guarded(&args, true).is_empty(), "{flagged:?}");
+        }
+
+        let refusals: [(&[&str], &str); 5] = [
+            (
+                &[r"--data-dir=D:\scratch\a", r"--data-dir=D:\scratch\b"],
+                "--data-dir= was given more than once with different folders",
+            ),
+            (
+                &["--data-dir=scratch"],
+                "--data-dir= needs an absolute folder path, got \"scratch\"",
+            ),
+            (
+                &["--data-dir="],
+                "--data-dir= needs an absolute folder path, got \"\"",
+            ),
+            (
+                &[r"--data-dir=D:\"],
+                "--data-dir= must name a folder, not the drive \"D:\\\"",
+            ),
+            (
+                &["--updated", r"--data-dir=D:\.."],
+                "--data-dir= must name a folder, not the drive \"D:\\\"",
+            ),
+        ];
+        for (set, said) in refusals {
+            let refused = started(set, true).expect_err("refused");
+            assert_eq!(refused.problem, said, "{set:?}");
+            assert_eq!(refused.shown, Some(boxes::Boxes::Windows), "{set:?}");
+            for check in CHECKS {
+                let in_a_check: Vec<&str> = set.iter().chain(check).copied().collect();
+                let refused = started(&in_a_check, true).expect_err("refused");
+                assert_eq!(refused.problem, said, "{in_a_check:?}");
+                assert_eq!(refused.shown, Some(boxes::Boxes::Windows), "{in_a_check:?}");
+            }
+        }
+        let nowhere = started_on(&[], true, None).expect_err("no folder");
+        assert_eq!(nowhere.shown, Some(boxes::Boxes::Windows));
+        let nowhere = started_on(&["--probe"], true, None).expect_err("no folder");
+        assert_eq!(nowhere.shown, Some(boxes::Boxes::Windows));
+        assert!(started_on(&[r"--data-dir=D:\scratch\data"], true, None).is_ok());
+    }
+
+    const ODD: [&[&str]; 9] = [
+        &[r"--capture=D:\a.png", "--capture-row=x"],
+        &["--capture-row=x"],
+        &["--capture="],
+        &[r#"--capture=D:\shots" --capture-row=3"#],
+        &[r"--capture=D:\a.png", "--probe"],
+        &["--start-hidden", "--capture-sweep=3"],
+        &[r"--capture=D:\a.png", "--capture-sweep=5", "--start-hidden"],
+        &["--capture-size=0x0", "--capture-keys=", "--capture-focus"],
+        &["--real-launchers", "--probe", "--capture-type=a\"b"],
+    ];
+
+    #[test]
+    fn an_installed_build_ignores_the_capture_and_the_probe_and_never_refuses_their_values() {
+        let mut sets: Vec<&[&str]> = CHECKS.to_vec();
+        sets.extend(ODD);
+        for set in sets {
+            let args = started(set, true).unwrap_or_else(|refused| panic!("{set:?}: {refused:?}"));
+            assert_eq!(args.data_dir, PathBuf::from(REAL), "{set:?}");
+            assert_eq!(args.data_dir_source, DataDirSource::Default, "{set:?}");
+            assert_eq!(args.check, None, "{set:?}");
+            assert_eq!(args.doctor, None, "{set:?}");
+            assert_eq!(
+                boxes::Boxes::for_run(&args),
+                boxes::Boxes::Windows,
+                "{set:?}"
+            );
+        }
+        for set in [
+            &["--doctor"][..],
+            &["--real-launchers", "--doctor"],
+            &["--doctor", "--real-launchers", "--updated"],
+            &["--doctor", r"--capture=D:\a.png", "--probe"],
+            &["--doctor", "--fake-vault"],
+        ] {
+            let args = started(set, true).unwrap_or_else(|refused| panic!("{set:?}: {refused:?}"));
+            assert_eq!(args.doctor, Some(args::DoctorVault::OfThisUser), "{set:?}");
+            assert_eq!(args.check, None, "{set:?}");
+            assert_eq!(args.data_dir_source, DataDirSource::Default, "{set:?}");
+        }
+    }
+
+    #[test]
+    fn an_installed_build_reaches_the_real_launchers_and_updater_but_never_in_a_doctor_run() {
+        let mut plain: Vec<Vec<&str>> = vec![
+            vec![],
+            vec!["--updated"],
+            vec!["--start-hidden"],
+            vec!["--frobnicate"],
+            vec!["--real-launchers"],
+            vec![r"--data-dir=D:\scratch\data"],
+        ];
+        plain.extend(CHECKS.iter().map(|check| check.to_vec()));
+        plain.extend(CHECKS.iter().map(|check| {
+            [r"--data-dir=D:\scratch\data"]
+                .iter()
+                .chain(*check)
+                .copied()
+                .collect()
+        }));
+        plain.extend(ODD.iter().map(|odd| odd.to_vec()));
+        for set in plain {
+            let args = started(&set, true).unwrap();
+            assert!(guarded(&args, true).is_empty(), "{set:?}");
+            #[cfg(not(feature = "fake"))]
+            {
+                assert!(reaches_real_launchers(&args, true), "{set:?}");
+                assert_eq!(Net::for_run(&args, true), Net::Internet, "{set:?}");
+                assert_eq!(
+                    Updater::for_run(&args, &Machine::None, true),
+                    Updater::Real,
+                    "{set:?}"
+                );
+                assert_eq!(
+                    StartWithWindows::for_run(&args, true),
+                    StartWithWindows::ThisUser,
+                    "{set:?}"
+                );
+            }
+            #[cfg(feature = "fake")]
+            {
+                assert_eq!(Net::for_run(&args, true), Net::Nothing, "{set:?}");
+                assert_eq!(
+                    StartWithWindows::for_run(&args, true),
+                    StartWithWindows::Nothing,
+                    "{set:?}"
+                );
+            }
+        }
+        for set in [
+            &["--doctor"][..],
+            &["--doctor", "--real-launchers"],
+            &["--doctor", "--probe"],
+            &[
+                r"--data-dir=D:\scratch\data",
+                "--doctor",
+                r"--capture=D:\a.png",
+            ],
+        ] {
+            let args = started(set, true).unwrap();
+            assert_eq!(Net::for_run(&args, true), Net::Nothing, "{set:?}");
+            assert_eq!(
+                Updater::for_run(&args, &Machine::None, true),
+                Updater::Nothing,
+                "{set:?}"
+            );
+            assert_eq!(
+                StartWithWindows::for_run(&args, true),
+                StartWithWindows::Nothing,
+                "{set:?}"
+            );
+            #[cfg(not(feature = "fake"))]
+            assert!(!reaches_real_launchers(&args, true), "{set:?}");
+            assert!(guarded(&args, true).is_empty(), "{set:?}");
+        }
+    }
+
+    struct NoRegistry;
+
+    impl RegistryReader for NoRegistry {
+        fn get_string(
+            &self,
+            _: Hive,
+            _: &str,
+            _: &str,
+        ) -> Result<Option<String>, ol_platform_api::RegistryError> {
+            panic!("a development build read the registry");
+        }
+
+        fn get_dword(
+            &self,
+            _: Hive,
+            _: &str,
+            _: &str,
+        ) -> Result<Option<u32>, ol_platform_api::RegistryError> {
+            panic!("a development build read the registry");
+        }
+
+        fn list_values(
+            &self,
+            _: Hive,
+            _: &str,
+        ) -> Result<Vec<ol_platform_api::RegistryNamedValue>, ol_platform_api::RegistryError>
+        {
+            panic!("a development build read the registry");
+        }
+
+        fn keys_holding(
+            &self,
+            _: Hive,
+            _: &str,
+            _: &str,
+        ) -> Result<Vec<String>, ol_platform_api::RegistryError> {
+            panic!("a development build read the registry");
+        }
+    }
+
+    struct OneValue(Result<Option<String>, ()>);
+
+    impl RegistryReader for OneValue {
+        fn get_string(
+            &self,
+            hive: Hive,
+            key: &str,
+            name: &str,
+        ) -> Result<Option<String>, ol_platform_api::RegistryError> {
+            assert!(matches!(hive, Hive::Hkcu));
+            assert_eq!(key, r"Software\37275e3e-77ba-54aa-bc32-31551d28dc0d");
+            assert_eq!(name, "InstallLocation");
+            self.0
+                .clone()
+                .map_err(|()| ol_platform_api::RegistryError("refused".to_owned()))
+        }
+
+        fn get_dword(
+            &self,
+            _: Hive,
+            _: &str,
+            _: &str,
+        ) -> Result<Option<u32>, ol_platform_api::RegistryError> {
+            unreachable!()
+        }
+
+        fn list_values(
+            &self,
+            _: Hive,
+            _: &str,
+        ) -> Result<Vec<ol_platform_api::RegistryNamedValue>, ol_platform_api::RegistryError>
+        {
+            unreachable!()
+        }
+
+        fn keys_holding(
+            &self,
+            _: Hive,
+            _: &str,
+            _: &str,
+        ) -> Result<Vec<String>, ol_platform_api::RegistryError> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn the_install_location_is_read_from_this_users_installer_key() {
+        assert_eq!(
+            install_location(&OneValue(Ok(Some(r"D:\fake\OneLaunch".to_owned())))),
+            InstallLocation::Found(r"D:\fake\OneLaunch".to_owned())
+        );
+        assert_eq!(
+            install_location(&OneValue(Ok(None))),
+            InstallLocation::Missing
+        );
+        assert_eq!(
+            install_location(&OneValue(Err(()))),
+            InstallLocation::Unreadable
+        );
+    }
+
+    #[test]
+    fn a_development_build_is_told_which_copy_it_is_without_reading_anything() {
+        for source in [DataDirSource::Default, DataDirSource::Flag] {
+            assert_eq!(
+                which_copy(
+                    false,
+                    source,
+                    || panic!("a development build asked for its exe"),
+                    &|_| panic!("a development build looked for the uninstaller"),
+                    &|| install_location(&NoRegistry),
+                ),
+                DEVELOPMENT
+            );
+            assert_eq!(this_copy(false, source), DEVELOPMENT);
+        }
+    }
+
+    #[test]
+    fn an_installed_build_is_the_per_user_install_only_on_the_default_folder_beside_its_uninstaller()
+     {
+        let exe = || Some(PathBuf::from(r"D:\fake\Programs\OneLaunch\OneLaunch.exe"));
+        let beside = |path: &str| path == r"D:\fake\Programs\OneLaunch\Uninstall OneLaunch.exe";
+        let found = |at: &str| {
+            let at = at.to_owned();
+            move || InstallLocation::Found(at.clone())
+        };
+        let copy = |source, location: &dyn Fn() -> InstallLocation| {
+            which_copy(true, source, exe, &beside, location)
+        };
+        assert_eq!(
+            copy(
+                DataDirSource::Default,
+                &found(r"D:\fake\Programs\OneLaunch")
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            copy(
+                DataDirSource::Default,
+                &found(r"d:\FAKE\programs\onelaunch\")
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            copy(DataDirSource::Flag, &|| install_location(&NoRegistry)),
+            Err(UpdateUnavailable::CustomDataFolder)
+        );
+        for location in [
+            InstallLocation::Found(r"C:\Program Files\OneLaunch".to_owned()),
+            InstallLocation::Found(String::new()),
+            InstallLocation::Missing,
+            InstallLocation::Unreadable,
+        ] {
+            assert_eq!(
+                copy(DataDirSource::Default, &|| location.clone()),
+                Err(UpdateUnavailable::AllUsersInstall),
+                "{location:?}"
+            );
+        }
+        assert_eq!(
+            which_copy(true, DataDirSource::Default, exe, &|_| false, &|| {
+                install_location(&NoRegistry)
+            }),
+            Err(UpdateUnavailable::NotInstalled)
+        );
+        assert_eq!(
+            which_copy(true, DataDirSource::Default, || None, &beside, &|| {
+                install_location(&NoRegistry)
+            }),
+            Err(UpdateUnavailable::NotInstalled)
+        );
+    }
+
+    #[cfg(not(feature = "fake"))]
+    #[test]
+    fn an_installed_copy_without_a_download_folder_cannot_update() {
+        assert_eq!(
+            pending_and_copy(Ok(()), Some(PathBuf::from(r"D:\fake\pending"))),
+            (PathBuf::from(r"D:\fake\pending"), Ok(()))
+        );
+        assert_eq!(
+            pending_and_copy(Ok(()), None),
+            (PathBuf::new(), Err(UpdateUnavailable::NotInstalled))
+        );
+        assert_eq!(
+            pending_and_copy(Err(UpdateUnavailable::CustomDataFolder), None).1,
+            Err(UpdateUnavailable::NotInstalled)
+        );
+    }
+
+    #[test]
+    fn start_with_windows_is_handed_to_a_fake_run_only() {
+        let scratch = ol_testkit::Scratch::new("app-login-item");
+        let mut sets: Vec<Vec<&str>> = vec![vec![], vec!["--updated"]];
+        sets.extend(CHECKS.iter().map(|check| check.to_vec()));
+        for set in sets {
+            let args = parsed(&set);
+            assert_eq!(
+                StartWithWindows::for_run(&args, false),
+                StartWithWindows::Nothing,
+                "{set:?}"
+            );
+            let backend = Backend::start(scratch.join("data"), VERSION);
+            hand_login_item(&args, false, DEVELOPMENT, &backend, &Log::off());
+            assert!(!backend.autostart_status().available, "{set:?}");
+            assert!(backend.set_autostart(true).is_err(), "{set:?}");
+            backend.shut_down();
+        }
+        #[cfg(feature = "fake")]
+        {
+            let fake = [
+                r"--fake-launchers=D:\scratch\launchers",
+                r"--fake-scenario=D:\scratch\scenario",
+                r"--fake-fixtures=D:\scratch\fixtures",
+            ];
+            let mut sets: Vec<Vec<&str>> = vec![fake.to_vec()];
+            sets.extend(
+                CHECKS
+                    .iter()
+                    .map(|check| check.iter().chain(&fake).copied().collect()),
+            );
+            for set in sets {
+                let args = parsed(&set);
+                assert_eq!(
+                    StartWithWindows::for_run(&args, false),
+                    StartWithWindows::InMemory,
+                    "{set:?}"
+                );
+                let backend = Backend::start(scratch.join("data"), VERSION);
+                hand_login_item(&args, false, DEVELOPMENT, &backend, &Log::off());
+                assert!(backend.autostart_status().available, "{set:?}");
+                assert!(backend.set_autostart(true).unwrap().open_at_login);
+                assert!(backend.autostart_status().open_at_login);
+                assert!(!backend.set_autostart(false).unwrap().open_at_login);
+                backend.shut_down();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod latch {
+    include!("latch.rs");
+
+    mod tests {
+        use super::{GENERATED, generated_file, installed_build};
+
+        const ALL: [(&str, &str); 3] = [
+            ("ONELAUNCH_INSTALLED_BUILD", "1"),
+            ("GITHUB_ACTIONS", "true"),
+            ("RUNNER_ENVIRONMENT", "github-hosted"),
+        ];
+
+        fn open_with(set: &[(&str, &str)]) -> bool {
+            installed_build(|name| {
+                set.iter()
+                    .find(|(given, _)| *given == name)
+                    .map(|(_, value)| (*value).to_owned())
+            })
+        }
+
+        #[test]
+        fn only_the_three_switches_set_exactly_open_the_latch() {
+            assert!(open_with(&ALL));
+            assert!(!open_with(&[]));
+            for at in 0..ALL.len() {
+                let missing: Vec<(&str, &str)> = ALL
+                    .iter()
+                    .enumerate()
+                    .filter(|(other, _)| *other != at)
+                    .map(|(_, switch)| *switch)
+                    .collect();
+                assert!(!open_with(&missing), "{} missing", ALL[at].0);
+                for wrong in [
+                    "",
+                    " ",
+                    "0",
+                    "1",
+                    "true",
+                    "TRUE",
+                    "True",
+                    "1 ",
+                    " 1",
+                    "true ",
+                    "yes",
+                    "false",
+                    "github-hosted",
+                    "GitHub-Hosted",
+                    "github-hosted ",
+                    "self-hosted",
+                ] {
+                    if wrong == ALL[at].1 {
+                        continue;
+                    }
+                    let mut set = ALL;
+                    set[at].1 = wrong;
+                    assert!(!open_with(&set), "{}={wrong:?}", ALL[at].0);
+                }
+            }
+            let mut swapped = ALL;
+            (swapped[0].1, swapped[1].1) = ("true", "1");
+            assert!(!open_with(&swapped));
+        }
+
+        #[test]
+        fn the_generated_file_holds_the_answer_and_an_installed_build_never_carries_the_fake_launchers()
+         {
+            assert_eq!(
+                generated_file(false, false).as_deref(),
+                Ok("pub const INSTALLED: bool = false;\n")
+            );
+            assert_eq!(
+                generated_file(false, true).as_deref(),
+                Ok("pub const INSTALLED: bool = false;\n")
+            );
+            assert_eq!(
+                generated_file(true, false).as_deref(),
+                Ok("pub const INSTALLED: bool = true;\n")
+            );
+            let refused = generated_file(true, true).unwrap_err();
+            assert!(
+                refused.contains("never carries the fake launchers"),
+                "{refused}"
+            );
+            assert!(GENERATED.ends_with(".rs"));
+        }
     }
 }

@@ -272,7 +272,78 @@ fn signature_matches(key: &ReleaseKey<'_>, payload: &str, signature: &str) -> bo
 }
 
 pub fn sha512_of_file(path: &Path) -> io::Result<String> {
-    let mut file = File::open(path)?;
+    sha512_of_open(&mut File::open(path)?)
+}
+
+// No other program can write, delete or rename the file while this handle is open. A link is refused: its own name could be pointed at another file meanwhile.
+#[cfg(windows)]
+pub fn open_held(path: &Path) -> io::Result<File> {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the file is a link",
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(not(windows))]
+pub fn open_held(path: &Path) -> io::Result<File> {
+    File::open(path)
+}
+
+// Others may read the folder and write into it while this handle is open, but not delete or rename it. A link or a junction is refused: it could be pointed at another folder meanwhile.
+#[cfg(windows)]
+pub fn open_held_folder(path: &Path) -> io::Result<File> {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_SHARE_WRITE: u32 = 0x2;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+    let folder = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let attributes = folder.metadata()?.file_attributes();
+    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the folder is a link",
+        ));
+    }
+    if attributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the folder is not a folder",
+        ));
+    }
+    Ok(folder)
+}
+
+#[cfg(not(windows))]
+pub fn open_held_folder(path: &Path) -> io::Result<File> {
+    File::open(path)
+}
+
+pub fn sha512_of_open(file: &mut File) -> io::Result<String> {
     let mut hash = Sha512::new();
     let mut buffer = vec![0; 1 << 20];
     loop {

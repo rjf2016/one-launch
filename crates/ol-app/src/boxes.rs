@@ -73,6 +73,16 @@ pub fn could_not_start(boxes: Boxes, reason: &str, data_dir: &Path) {
     });
 }
 
+// Before the data folder is known: there is no log to name.
+pub fn refused(boxes: Boxes, problem: &str) {
+    boxes.show(&MessageBox {
+        title: "Error",
+        instruction: "One Launch could not start",
+        content: problem,
+        buttons: None,
+    });
+}
+
 pub const NOT_ANSWERING: &str = "Another copy of One Launch runs on this data folder and did not answer. Look for it in the notification area, or end it in Task Manager, then start One Launch again.";
 
 pub const NOT_RELAUNCHED: &str = "One Launch closed to start again, and the new copy could not be started. Start One Launch again.";
