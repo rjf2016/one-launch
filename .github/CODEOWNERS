@@ -6,3 +6,15 @@
 /deny.toml @rjf2016
 /scripts/agent/ @rjf2016
 /xtask/src/policy/ @rjf2016
+
+# What decides which installer a published copy runs: the pinned keys and the check of a release, the installer and its build, the signing tool, and the latch of an installed build.
+/crates/ol-services/src/updates/ @rjf2016
+/crates/ol-services/tests/updates.rs @rjf2016
+/crates/ol-platform-api/src/update_http.rs @rjf2016
+/crates/ol-formats/src/latest_yml.rs @rjf2016
+/crates/ol-app/build.rs @rjf2016
+/crates/ol-app/src/latch.rs @rjf2016
+/installer/ @rjf2016
+/xtask/src/installer/ @rjf2016
+/xtask/src/release.rs @rjf2016
+/xtask/src/release/ @rjf2016
