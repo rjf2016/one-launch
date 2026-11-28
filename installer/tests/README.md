@@ -1,0 +1,11 @@
+# Installer checks
+
+They run installers, uninstallers and the installed app and write `HKCU`, so they run on a GitHub-hosted runner only: every script and the module throw unless `GITHUB_ACTIONS` is `true` and `RUNNER_ENVIRONMENT` is `github-hosted`. Each line of the log is one assertion with its id in `oracle/takeover/contract.md` or `plan/triage.toml`.
+
+- `fresh-install.ps1 -Installer <setup>`: `/S` on a clean machine: files, both registry keys, the stored installer copy, the shortcuts with their AUMID, no Run value, the app not started, the exe's version, icon and `asInvoker` manifest, a first start on the real data folder and `--doctor` (I1.4, I1.6, I4, I5.2, I6.2, I7.1, A2, A5, X-04).
+- `uninstall.ps1 -Installer <setup>`: the registered `QuietUninstallString` removes the folder, both keys, the shortcuts, the Run and StartupApproved values, and keeps the data folder (I3.5, I3.6, I6.3, I8.1).
+- `takeover.ps1 -Installer <setup> -ElectronInstaller <electron setup>`: the public Electron release installed and run, then the Rust installer started from `pending\` with `--updated /S --force-run`: Electron files gone, registry rewritten, shortcuts and Run value kept, the app relaunched with `--updated`, `backups\takeover` equal to what Electron left, `--doctor` reading the Electron vault key (U2, U4, I1.4, I1.5, I2, I3, I4.9, I5.1, I6.1, I7, A5, A6, X-04).
+- `update-over-rust.ps1 -Installer <setup>`: the Rust installer over a Rust install, with `--updated /S` (app not started) and with `--updated /S --force-run` while the app runs (it is ended and started again) (I2.5, I5.1, I6.1, I7.1, I8, I9, X-03).
+- `rollback.ps1 -Installer <setup> -ElectronInstaller <electron setup>`: the Electron installer over a Rust install that has run, and what the Electron log says when it starts on that data folder (B1, I3.5, A5, A6; the rest is O4).
+
+`.github/workflows/installer.yml` builds the installer with `cargo xtask installer`, downloads `OneLaunch-1.0.0-beta.3-setup.exe` from the public release, and runs each script as its own step: `pwsh -NoProfile -File installer/tests/<name>.ps1 -Installer <setup> [-ElectronInstaller <electron setup>]`. Each script checks its clean start, cleans up after itself even when it fails, and exits non-zero at the first failed assertion.
