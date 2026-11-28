@@ -1,7 +1,10 @@
 // Epic's remembered session: Enable and Data of [RememberMe] and Data of [Offline] in GameUserSettings.ini. The two Data values are opaque text the launcher signs in from, so whoever holds them is signed in: nothing here prints one, and what a user is shown of one is its length and, when it is long, the start of its SHA-256.
 
+use std::io;
+
 use ol_model::SwitchChange;
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use zeroize::{Zeroize, Zeroizing};
@@ -117,18 +120,62 @@ fn wipe(value: &mut Value) {
     }
 }
 
+// Borrows the blob, so writing it makes no copy of the session but the text itself.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredBlob<'a> {
+    v: u8,
+    remember_me: StoredRememberMe<'a>,
+    offline: Option<StoredOffline<'a>>,
+}
+
+#[derive(Serialize)]
+struct StoredRememberMe<'a> {
+    enable: &'a str,
+    data: &'a str,
+}
+
+#[derive(Serialize)]
+struct StoredOffline<'a> {
+    data: &'a str,
+}
+
+fn stored(blob: &EpicSessionBlob) -> StoredBlob<'_> {
+    StoredBlob {
+        v: 1,
+        remember_me: StoredRememberMe {
+            enable: &blob.enable,
+            data: &blob.data,
+        },
+        offline: blob.offline.as_deref().map(|data| StoredOffline { data }),
+    }
+}
+
+struct ByteCount(usize);
+
+impl io::Write for ByteCount {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn written_length(stored: &StoredBlob<'_>) -> usize {
+    let mut count = ByteCount(0);
+    serde_json::to_writer(&mut count, stored).expect("a JSON value writes to a counter");
+    count.0
+}
+
 // The JSON that is encrypted and stored, byte for byte the Electron app's. It is the session: the caller seals it at once.
 pub fn serialize_blob(blob: &EpicSessionBlob) -> String {
-    let mut shaped = json!({
-        "v": 1,
-        "rememberMe": { "enable": blob.enable, "data": blob.data },
-        "offline": blob.offline.as_ref().map(|data| json!({ "data": data })),
-    });
-    let sizes = blob.enable.len() + blob.data.len() + blob.offline.as_ref().map_or(0, String::len);
-    // Sized for the whole text, so no growth leaves a copy of the session behind in a freed buffer.
-    let mut text = Vec::with_capacity(sizes + 128);
-    serde_json::to_writer(&mut text, &shaped).expect("a JSON value writes to memory");
-    wipe(&mut shaped);
+    let stored = stored(blob);
+    // Sized exactly, escapes counted, so no growth leaves a copy of the session behind in a freed buffer.
+    let mut text = Vec::with_capacity(written_length(&stored));
+    serde_json::to_writer(&mut text, &stored).expect("a JSON value writes to memory");
     String::from_utf8(text).expect("serde_json writes UTF-8")
 }
 
@@ -226,5 +273,33 @@ pub fn plan_session_write(text: &str, blob: Option<&EpicSessionBlob>) -> Session
         noop: offline.text == text,
         text: std::mem::take(&mut offline.text),
         changes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stored_text_is_written_into_one_buffer_however_much_it_escapes() {
+        let awkward = format!(
+            "{}{}{}é漢🎮\u{7f}",
+            "\"".repeat(256),
+            "\\".repeat(64),
+            "\u{1}\n\t\u{1f}".repeat(32)
+        );
+        let blob = EpicSessionBlob {
+            enable: "\"True\"".to_owned(),
+            data: awkward.clone(),
+            offline: Some(awkward),
+        };
+        let reserved = written_length(&stored(&blob));
+        let stored = serialize_blob(&blob);
+        assert_eq!(reserved, stored.len());
+        assert_eq!(
+            stored.capacity(),
+            Vec::<u8>::with_capacity(reserved).capacity()
+        );
+        assert!(parse_blob(&stored).ok() == Some(blob));
     }
 }
