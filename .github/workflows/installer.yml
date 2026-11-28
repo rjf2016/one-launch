@@ -1,0 +1,86 @@
+name: installer
+
+on:
+  pull_request:
+    paths:
+      - 'installer/**'
+      - 'xtask/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/installer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  installer:
+    name: installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: installer
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: The signing step's tests, through the runner's openssl
+        # The owner's PC may hold an openssl too old to sign an Ed25519 key; the runner's is 3 or newer, so the end-to-end test runs here. Its keys are made in the test.
+        run: cargo test --locked --package xtask --features release
+      - name: Build the installer
+        id: build
+        # This variable is the explicit switch that makes the build an installed one, the only build that opens the real data folder; it is set on this step alone.
+        env:
+          ONELAUNCH_INSTALLED_BUILD: '1'
+        run: cargo run --locked --package xtask -- installer
+      - name: Find the installer
+        id: setup
+        run: |
+          $found = @(Get-ChildItem -Path target/installer/out -Filter 'OneLaunch-*-setup.exe' -File)
+          if ($found.Count -ne 1) { throw "expected one OneLaunch-<version>-setup.exe in target/installer/out, found $($found.Count)" }
+          if (-not (Test-Path -LiteralPath target/installer/out/latest.yml -PathType Leaf)) { throw 'target/installer/out/latest.yml is missing' }
+          "ONELAUNCH_SETUP=$($found[0].FullName)" >> $env:GITHUB_ENV
+          Write-Host "installer: $($found[0].Name)"
+      - name: Download the public Electron release
+        id: electron
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'electron-release'
+          $null = New-Item -ItemType Directory -Force -Path $dir
+          gh release download v1.0.0-beta.3 --repo rjf2016/one-launch --pattern 'OneLaunch-1.0.0-beta.3-setup.exe' --pattern 'latest.yml' --dir $dir
+          if ($LASTEXITCODE -ne 0) { throw 'gh release download failed' }
+          $setup = Join-Path $dir 'OneLaunch-1.0.0-beta.3-setup.exe'
+          $manifest = Get-Content -Raw -LiteralPath (Join-Path $dir 'latest.yml')
+          if ($manifest -notmatch '(?m)^path:\s*["'']?OneLaunch-1\.0\.0-beta\.3-setup\.exe["'']?\s*$') { throw 'latest.yml does not name OneLaunch-1.0.0-beta.3-setup.exe' }
+          if ($manifest -notmatch '(?m)^sha512:\s*["'']?([A-Za-z0-9+/=]+)["'']?\s*$') { throw 'latest.yml has no top-level sha512' }
+          $expected = $Matches[1]
+          # Both files come from the same release, so a match shows only that the download is whole, not who made the installer.
+          $actual = [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($setup)))
+          if ($actual -cne $expected) { throw 'the Electron installer does not match the sha512 in its latest.yml' }
+          "ONELAUNCH_ELECTRON_SETUP=$setup" >> $env:GITHUB_ENV
+          Write-Host 'the Electron installer matches the sha512 in its latest.yml'
+      - name: Fresh install
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: pwsh -NoProfile -File installer/tests/fresh-install.ps1 -Installer $env:ONELAUNCH_SETUP
+      - name: Uninstall
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: pwsh -NoProfile -File installer/tests/uninstall.ps1 -Installer $env:ONELAUNCH_SETUP
+      - name: Takeover of the Electron install
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.electron.outcome == 'success' }}
+        run: pwsh -NoProfile -File installer/tests/takeover.ps1 -Installer $env:ONELAUNCH_SETUP -ElectronInstaller $env:ONELAUNCH_ELECTRON_SETUP
+      - name: Update over a Rust install
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: pwsh -NoProfile -File installer/tests/update-over-rust.ps1 -Installer $env:ONELAUNCH_SETUP
+      - name: Rollback to the Electron release
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.electron.outcome == 'success' }}
+        run: pwsh -NoProfile -File installer/tests/rollback.ps1 -Installer $env:ONELAUNCH_SETUP -ElectronInstaller $env:ONELAUNCH_ELECTRON_SETUP
