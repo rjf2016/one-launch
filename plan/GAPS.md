@@ -444,6 +444,40 @@ What is there: `installer/` with the electron-builder NSIS templates as the orac
 - The notices list every crate that is linked into `OneLaunch.exe`, with the licence files found in its source, and Lucide's licence for the icons. No font is shipped.
 - Not built: a workflow that turns a tag into a draft release. Tags and releases are the owner's, and the installer's workflow builds on a pull request alone.
 
+## Security review (slice 6)
+
+What is there: four reviews of the code before anything is published, each by a reviewer who was given the code and the attackers to think of (another program of the same user, another user of the PC, someone on the network path or at the feed, someone who can change the repository) and none of the builder's conclusions: the vault, what a switch writes, the Riot Client's local server, and the updater with the installer and the signing step. None found a way for an installed copy to run an installer the two release keys did not sign, a way for the Riot channel to reach anything but 127.0.0.1, or a way to the vault's key or a sealed value from outside the user's own account. What they found is fixed, except what the last bullet leaves, each with its reason.
+
+- Fixed in what a switch writes:
+  - Steam is started only as `steam.exe` of its own folder. The registry's `SteamExe` only respells the `steam.exe` of `SteamPath`; a value that names anything else is passed over. Any program of the user can set it, and what it names is handed the password.
+  - A `loginusers.vdf` that is not UTF-8 refuses the switch (`NOT_UTF8`). It was read with the bytes that do not decode replaced, and written back that way.
+  - A registry value a switch writes has to be absent or of the type it writes (`RegistryReader::kind_of`, `ol_adapters::registry_kind`). One of another type read as absent, was written over, and would have been deleted by a rollback or a restore. The switch and the restore are refused with a sentence that names the value and never its data.
+  - A record of the switch that cannot be written (`switch.json`) stops the switch before its first change, in fixed words.
+  - No switch starts while a recovery waits (`RECOVERY_PENDING`). A game started without a switch still goes.
+  - A link or a junction at the journal's temporary file or at `backups` in the data folder is not followed.
+- Fixed in the vault:
+  - The database is opened with `secure_delete` on, so a removed password, sign-in or key leaves no bytes in a freed page of `onelaunch.db`. It is a setting of the connection and writes nothing into the file, which the Electron app opens as before. The write-ahead log is folded in and deleted at a clean close, not written over.
+  - An Epic sign-in read from or written to `GameUserSettings.ini` is wiped from memory when the switch, the capture or the restore lets go of it (`ol_formats::epic`, `ol_adapters::epic`, the snapshot's opened copy in `backup.rs`).
+  - The clipboard's mark for the timed clear is SHA-256 over a fresh 32-byte salt and the text, and both are wiped with the copy. A copy for which no random bytes can be had is refused before the clipboard is touched.
+  - A start that finds no probe beside sealed values its key does not open stores a probe no key opens: the vault reads "Key lost" and offers the reset, which keeps what opens. Before, it sealed a new probe and read as healthy beside values nothing could open.
+- Fixed for the launchers and the Riot Client's local server: the launchers' folders come from Windows and are never guessed, a link at the lockfile is not followed, and the step `certificates` holds the unchecked certificate to the Riot channel in every crate. "Epic (slice 4)" and "Riot (slice 4)" say how.
+- Fixed in the installer and the signing step: the signing tool takes the SHA-512 the build printed and an `openssl` by its full path, and holds the payload while it is signed; a tool's name cannot reach into another tool's folder; the running-app check counts the copies of its own Windows session; the runner's scripts also ask for the runner's user; a test holds the pinned key ids to `oracle/fixtures/updates/README-keys.json`. "Installer (slice 6)" says how.
+- Left as it is:
+  - Who may change the code. A pull request that touches no path of `.github/CODEOWNERS` merges without the owner's review, and whoever holds the app's token can open one. A release hands the whole app to every copy, so a change anywhere in it, not only to the pinned keys, the check, the installer or the signing tool, reaches them once the owner signs. The safety hook refuses an agent `.github/CODEOWNERS`; the paths proposed for it are in the pull request that brought this review, for the owner to place. They narrow the most direct ways and no more: before signing a release the owner reads what changed since the last one.
+  - A signed manifest says nothing of when it was made, and its shape is fixed by the copies already installed. Someone at the feed or on the network path cannot hand out a release older than the running one (refused), but can hold back a newer one, or hand out an older signed release that is still newer than the running copy; the app says "Up to date" meanwhile.
+  - Steam is handed the password on its command line (`-login <name> <password>`), as in the Electron app: it is Steam's own way in, and for the moment Steam starts another program of the same user can read it.
+  - Steam's folder itself comes from `SteamPath` under `HKCU`, which any program of the user can set; the `steam.exe` rule narrows that to a file of that name in the folder it names.
+  - A launcher's program is started from the launcher's own folder, whoever owns the file. On a PC with several users a launcher updates itself as whoever is signed in, so its program is often rightly another user's; refusing such a file would stop the app from starting the launcher, and the launcher's own shortcut starts the same file.
+  - A copy is still written without the clipboard-history marks when Windows will not take them (the owner's word of 2026-11-27; "Differences from the Electron app, on purpose").
+  - `backups\db` and `backups\takeover` keep a sign-in or a password that was later forgotten or removed, sealed, with the key file beside the latter. Nothing prunes them by content.
+  - A data folder chosen with `--data-dir=` gets no access control of its own; the default one has its profile's.
+  - The artwork's temporary files and `backups\db` still follow a link another program of the same user plants in the data folder.
+  - Wiping memory is best effort: copies in buffers a `format!` or the JSON parser freed, SHA-256's own block buffer (`sha2`'s `zeroize` feature is not turned on), the copies the file port makes for an atomic write, the cipher's copy on the stack before it is boxed, and the SteamGridDB key in the text field it was typed into are not wiped.
+  - A window error names a launcher file by its full path, as the Electron app's does; the log masks every path.
+  - The signing step trusts the owner's Windows account: a program running as the owner can watch the passphrase being typed, whatever the tool does.
+  - The one-copy lock is `Global\OneLaunch.Instance.<hash of the data folder>`. Another user of the PC who makes it first, closed to others, makes this user's start read as a second copy, and the app does not open.
+  - An install folder that other users may write (one chosen directly under `C:\`, say) lets them change the uninstaller every update runs and the program it starts again. This is electron-builder's stock behaviour, and the default folder is under the user's profile.
+
 ## All screens (slice 5)
 
 - Accessible names and roles, among them the sidebar's (`aria-current` on the item shown, `aria-expanded` on its button). Left until after the cutover, together with a Tab order past the text fields, on the owner's word of 2026-11-27.
