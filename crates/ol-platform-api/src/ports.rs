@@ -49,6 +49,15 @@ pub struct RegistryNamedValue {
     pub data: RegistryData,
 }
 
+// A value's type, as far as a switch needs to know it: a REG_SZ, a REG_DWORD of four bytes, a REG_BINARY, or anything else, such as a REG_EXPAND_SZ, a REG_MULTI_SZ or a REG_DWORD of another length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegistryKind {
+    Text,
+    Dword,
+    Binary,
+    Other,
+}
+
 pub trait RegistryReader: Send + Sync {
     fn get_string(
         &self,
@@ -62,6 +71,18 @@ pub trait RegistryReader: Send + Sync {
     // The keys below `key`, at any depth, with a text value that holds `text` in any case, each by its path below `key`. The whole tree is never listed: under Uninstall that takes seconds.
     fn keys_holding(&self, hive: Hive, key: &str, text: &str)
     -> Result<Vec<String>, RegistryError>;
+    // The type of one value, None when it is not there. The typed reads answer None for a value of another type too; this tells the two apart. A port that cannot tell refuses.
+    fn kind_of(
+        &self,
+        hive: Hive,
+        key: &str,
+        name: &str,
+    ) -> Result<Option<RegistryKind>, RegistryError> {
+        let _ = (hive, key, name);
+        Err(RegistryError(
+            "This registry port cannot tell what type a value is".to_owned(),
+        ))
+    }
 }
 
 // Only the switch pipeline is handed one of these.

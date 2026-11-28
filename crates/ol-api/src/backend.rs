@@ -2118,6 +2118,7 @@ impl Serving {
                         &mut self.last_preflight,
                         &account_id,
                         game_id.as_deref(),
+                        self.recovery.pending().is_some(),
                     )?)
                 }),
             ),
@@ -2918,6 +2919,7 @@ impl Serving {
                 game_id: start.game_id,
                 confirm_close: start.confirm_close,
             },
+            self.recovery.pending().is_some(),
         )?;
         let job = prepared.job().clone();
         let on_job = Arc::clone(&self.on_job);

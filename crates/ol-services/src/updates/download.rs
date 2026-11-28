@@ -16,6 +16,7 @@ use super::check::WAIT;
 use super::failure::UpdateFailure;
 use super::manifest::{ManifestFile, sha512_of_file};
 use super::redirects::{Hop, follow};
+use crate::data_folder::{is_plain_folder, is_plain_folder_or_missing};
 
 const REPORT_EVERY: Duration = Duration::from_millis(1000);
 
@@ -139,18 +140,6 @@ fn fetch(
 
 fn is_plain_file_of(path: &Path, size: u64) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == size)
-}
-
-// A junction or a link to a folder is not a directory here, so nothing of another folder is removed or written.
-fn is_plain_folder(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
-}
-
-fn is_plain_folder_or_missing(path: &Path) -> bool {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata.is_dir(),
-        Err(error) => error.kind() == io::ErrorKind::NotFound,
-    }
 }
 
 // A file this or the Electron updater left; a folder or a link is not this app's to remove, and a file that will not go is left.

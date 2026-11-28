@@ -474,6 +474,14 @@ pub enum ServiceError {
         .0.display_name()
     )]
     SealedUnreadable(LauncherId),
+    #[error(
+        "One Launch could not write its record of this switch (switch.json in the data folder), so it stopped before changing anything."
+    )]
+    JournalUnwritten,
+    #[error(
+        "The last switch was interrupted before it finished. Restore its snapshot or leave things as they are, in the question One Launch asked at start, before you switch again."
+    )]
+    RecoveryPending,
 }
 
 impl ServiceError {
@@ -495,6 +503,8 @@ impl ServiceError {
             Self::NotAPlainPath(_) => "BAD_REQUEST",
             Self::VaultClosed(_) => "VAULT_UNAVAILABLE",
             Self::SealedUnreadable(_) => "VAULT_UNREADABLE",
+            Self::JournalUnwritten => "INTERNAL",
+            Self::RecoveryPending => "RECOVERY_PENDING",
         }
     }
 

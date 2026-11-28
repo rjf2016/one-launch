@@ -16,6 +16,7 @@ use thiserror::Error;
 use time::OffsetDateTime;
 use zeroize::Zeroizing;
 
+use crate::data_folder::{is_plain_folder, is_plain_folder_or_missing};
 use crate::log::Log;
 
 pub const DEFAULT_BACKUPS_TO_KEEP: i64 = 20;
@@ -49,6 +50,10 @@ pub enum BackupError {
     Vault(#[from] VaultError),
     #[error("The snapshot could not be read or written: {0}")]
     Io(#[from] std::io::Error),
+    #[error(
+        "{0} in the data folder is a link or a junction, not a folder of its own, so One Launch keeps no snapshot there and reads none from it."
+    )]
+    NotAFolder(String),
 }
 
 impl BackupError {
@@ -247,6 +252,31 @@ impl<'a> BackupService<'a> {
         Path::new(&self.root).join(launcher.as_str())
     }
 
+    // backups and backups\<launcher>, each a folder of its own: a link or a junction at either would lead a snapshot's copies, a listing, a restore and the clean-up's removal to another folder. None when one is not there yet and `make` is false.
+    fn own_folder(&self, launcher: LauncherId, make: bool) -> Result<Option<PathBuf>, BackupError> {
+        let launcher_dir = self.launcher_dir(launcher);
+        let named = [
+            (Path::new(&self.root), "backups".to_owned()),
+            (
+                launcher_dir.as_path(),
+                format!("backups\\{}", launcher.as_str()),
+            ),
+        ];
+        for (folder, name) in named {
+            if is_plain_folder(folder) {
+                continue;
+            }
+            if !is_plain_folder_or_missing(folder) {
+                return Err(BackupError::NotAFolder(name));
+            }
+            if !make {
+                return Ok(None);
+            }
+            fs::create_dir_all(folder)?;
+        }
+        Ok(Some(launcher_dir))
+    }
+
     fn stored_path(folder: &Path, file: &ManifestFile) -> PathBuf {
         let mut path = folder.to_path_buf();
         path.extend(file.relative.split(['\\', '/']));
@@ -260,8 +290,9 @@ impl<'a> BackupService<'a> {
         for file in request.files {
             check_relative(file.relative)?;
         }
-        let launcher_dir = self.launcher_dir(request.launcher);
-        fs::create_dir_all(&launcher_dir)?;
+        let launcher_dir = self
+            .own_folder(request.launcher, true)?
+            .unwrap_or_else(|| self.launcher_dir(request.launcher));
 
         let created_at = self.clock.now();
         let stamp = snapshot_id_for(created_at);
@@ -272,7 +303,7 @@ impl<'a> BackupService<'a> {
             counter += 1;
         }
         let folder = launcher_dir.join(&id);
-        fs::create_dir_all(&folder)?;
+        fs::create_dir(&folder)?;
 
         let mut files = Vec::new();
         for file in request.files {
@@ -361,10 +392,9 @@ impl<'a> BackupService<'a> {
 
     // The launcher's snapshots, newest first. A folder without a manifest that reads is not one.
     pub fn list(&self, launcher: LauncherId) -> Result<Vec<BackupSnapshot>, BackupError> {
-        let launcher_dir = self.launcher_dir(launcher);
-        if !launcher_dir.exists() {
+        let Some(launcher_dir) = self.own_folder(launcher, false)? else {
             return Ok(Vec::new());
-        }
+        };
         let mut snapshots = Vec::new();
         for entry in fs::read_dir(&launcher_dir)? {
             let entry = entry?;
@@ -405,7 +435,10 @@ impl<'a> BackupService<'a> {
         if !is_snapshot_id(id) {
             return Err(not_found());
         }
-        let folder = self.launcher_dir(launcher).join(id);
+        let folder = self
+            .own_folder(launcher, false)?
+            .ok_or_else(not_found)?
+            .join(id);
         let manifest = Self::read_manifest(&folder).ok_or_else(not_found)?;
         if manifest.launcher != launcher.as_str() {
             return Err(BackupError::OtherLauncher {
@@ -584,6 +617,91 @@ mod tests {
                 "the snapshot just taken is there to restore"
             );
         }
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "std makes no junction, and a junction is what a test of a junction needs"
+    )]
+    fn junction(link: &Path, target: &Path) {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "mklink /J failed");
+    }
+
+    #[test]
+    fn a_backups_folder_that_is_a_junction_is_never_written_listed_restored_or_pruned() {
+        let scratch = Scratch::new("backup-junction");
+        let source = scratch.join("loginusers.vdf");
+        fs::write(&source, "\"users\"\n{\n}\n").unwrap();
+        let source = source.to_string_lossy().into_owned();
+        let data = scratch.join("data");
+        let elsewhere = scratch.join("elsewhere");
+        let files = ScratchFiles::new(&[scratch.path()], OpLog::new());
+        let clock = FakeClock::starting_at(datetime!(2026-11-06 16:46:23 UTC));
+        let backups = BackupService::new(&data, 1, &files, &clock, &FakeVault);
+        let request = SnapshotRequest {
+            launcher: LauncherId::Steam,
+            reason: "Before switching",
+            files: &[BackupFile {
+                source: &source,
+                relative: "config/loginusers.vdf",
+                sensitive: false,
+            }],
+            meta: Map::new(),
+            protect: None,
+            pinned: None,
+        };
+        let taken = backups.snapshot(&request).unwrap();
+        let entries =
+            |folder: &Path| -> Vec<String> { ol_testkit::snapshot(folder).into_keys().collect() };
+
+        for linked in ["backups", r"backups\steam"] {
+            fs::create_dir_all(&elsewhere).unwrap();
+            fs::rename(data.join("backups"), elsewhere.join("backups")).unwrap();
+            if linked == "backups" {
+                junction(&data.join("backups"), &elsewhere.join("backups"));
+            } else {
+                fs::create_dir_all(data.join("backups")).unwrap();
+                junction(
+                    &data.join("backups").join("steam"),
+                    &elsewhere.join("backups").join("steam"),
+                );
+            }
+            let before = entries(&elsewhere);
+            let refused = format!(
+                "{linked} in the data folder is a link or a junction, not a folder of its own, so One Launch keeps no snapshot there and reads none from it."
+            );
+            let said =
+                |result: Result<(), BackupError>| result.err().map(|error| error.to_string());
+            assert_eq!(
+                said(backups.list(LauncherId::Steam).map(|_| ())),
+                Some(refused.clone())
+            );
+            assert_eq!(
+                said(backups.snapshot(&request).map(|_| ())),
+                Some(refused.clone())
+            );
+            assert_eq!(
+                said(
+                    backups
+                        .read_for_restore(LauncherId::Steam, &taken.id, &[&source])
+                        .map(|_| ())
+                ),
+                Some(refused.clone())
+            );
+            assert_eq!(entries(&elsewhere), before, "{linked}");
+            fs::remove_dir(data.join(linked)).unwrap();
+            if linked != "backups" {
+                fs::remove_dir(data.join("backups")).unwrap();
+            }
+            fs::rename(elsewhere.join("backups"), data.join("backups")).unwrap();
+        }
+        assert!(backups.get(LauncherId::Steam, &taken.id).unwrap().is_some());
     }
 
     #[test]

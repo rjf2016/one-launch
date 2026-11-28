@@ -1215,3 +1215,63 @@ fn a_sign_in_as_another_account_while_the_token_is_awaited_ends_the_switch_as_a_
     );
     fakes.backend.shut_down();
 }
+
+fn unclear_token(name: &str) -> String {
+    format!(
+        "{UNIFIED_AUTH}{name} is in the registry with a type other than REG_BINARY. One Launch does not switch accounts or restore a snapshot while it is: it could not put the value back as it was."
+    )
+}
+
+#[test]
+fn a_value_of_another_type_where_the_token_goes_refuses_the_switch_and_the_restore() {
+    let fakes = fakes(None);
+    let (alts_name, _) = seeded_token(ALT);
+    fakes
+        .fake
+        .registry
+        .seed_other_kind(&format!("{UNIFIED_AUTH}{alts_name}"));
+    let before = fakes.tokens();
+    let preflight = block_on(
+        fakes
+            .backend
+            .launch_preflight(&fakes.account(ALT).id, Some(&fakes.game().id)),
+    )
+    .unwrap();
+    assert_eq!(preflight.blocked, Some(unclear_token(&alts_name)));
+    let last = fakes.play(ALT).pop().unwrap();
+    assert_eq!(last.state, JobState::Failed);
+    assert_eq!(
+        last.error,
+        Some(format!("Battle.net: {}", unclear_token(&alts_name)))
+    );
+    assert!(fakes.fake.log.snapshot().iter().all(|event| {
+        event["op"]
+            .as_str()
+            .is_some_and(|op| !op.starts_with("reg.") && op != "file.write")
+    }));
+    assert_eq!(fakes.tokens(), before);
+    fakes.backend.shut_down();
+
+    let fakes = crate::fakes(None);
+    assert!(fakes.play(ALT).last().unwrap().state == JobState::Done);
+    let id = block_on(fakes.backend.backups(LauncherId::Battlenet)).unwrap()[0]
+        .id
+        .clone();
+    fakes.fake.processes.set_running("Battle.net.exe", false);
+    let (mains_name, _) = remembered_token();
+    fakes
+        .fake
+        .registry
+        .seed_other_kind(&format!("{UNIFIED_AUTH}{mains_name}"));
+    let tokens = fakes.tokens();
+    let refused = block_on(fakes.backend.restore_backup(LauncherId::Battlenet, &id))
+        .err()
+        .expect("the restore is refused");
+    assert_eq!(refused.code, "SWITCH_BLOCKED");
+    assert_eq!(
+        refused.message,
+        format!("Battle.net: {}", unclear_token(&mains_name))
+    );
+    assert_eq!(fakes.tokens(), tokens);
+    fakes.backend.shut_down();
+}

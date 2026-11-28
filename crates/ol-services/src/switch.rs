@@ -156,6 +156,11 @@ fn restore_battlenet(
         Some(recorded) => Some(battlenet::open_tokens(backups, recorded)?),
         None => None,
     };
+    for token in wanted.iter().flatten() {
+        if let Some(unclear) = battlenet.unclear_token(&token.name)? {
+            return Err(AdapterError::SwitchBlocked(unclear).into());
+        }
+    }
     write_restored(platform.files.as_ref(), &restorable)?;
 
     let registry: &dyn RegistryWriter = platform.registry.as_ref();
@@ -284,8 +289,8 @@ fn snapshot_meta(auto_login_user: Option<&str>, remember: Option<u32>) -> Map<St
 pub trait SwitchSink {
     // The whole step list, each time a step changes.
     fn progress(&mut self, steps: &[JobStep]);
-    // The snapshot's id, once, before the first launcher file or registry value is written.
-    fn backup(&mut self, backup_id: &str);
+    // The snapshot's id, once, before the first launcher file or registry value is written. A refusal stops the switch there, with this sentence.
+    fn backup(&mut self, backup_id: &str) -> Result<(), String>;
     // The switch starts or stops waiting for the user in the launcher's window.
     fn attention(&mut self, attention: Option<&LaunchAttention>);
     // The account's password, decrypted at the moment it is needed. None when none is stored.

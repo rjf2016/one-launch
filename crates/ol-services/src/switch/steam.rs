@@ -4,8 +4,9 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use ol_adapters::AdapterError;
+use ol_adapters::files::{MAX_VDF_BYTES, read_launcher_bytes};
 use ol_adapters::steam::{
-    AccountRef, HKCU_KEY, STEP, SteamAdapter, close_message, minutes, plural, seconds,
+    AccountRef, HKCU_KEY, NOT_UTF8, STEP, SteamAdapter, close_message, minutes, plural, seconds,
 };
 use ol_formats::steam::login_log::{SignInCause, SignInOutcome};
 use ol_formats::steam::loginusers::{
@@ -44,6 +45,9 @@ pub fn restore_backup(
             "Close Steam before restoring: Steam rewrites loginusers.vdf when it exits, which would undo the restore."
                 .to_owned(),
         )));
+    }
+    if let Some(unclear) = steam.unclear_registry().map_err(&adapter)? {
+        return Err(adapter(AdapterError::SwitchBlocked(unclear)));
     }
     let registry = &platform.registry;
     let auto_login_user = registry
@@ -232,6 +236,9 @@ impl Switch<'_> {
     // The registry values are read here, beside the file's copy: Steam can change them as it exits.
     fn take_snapshot(&mut self) -> Result<(), Thrown> {
         self.mark(STEP.backup, JobStepStatus::Running, "");
+        if let Some(unclear) = self.steam.unclear_registry()? {
+            return Err(Thrown::Failed(unclear));
+        }
         let registry = &self.platform.registry;
         let auto_login_user = registry.get_string(Hive::Hkcu, HKCU_KEY, AUTO_LOGIN_USER)?;
         let remember = registry.get_dword(Hive::Hkcu, HKCU_KEY, REMEMBER_PASSWORD)?;
@@ -256,13 +263,14 @@ impl Switch<'_> {
     }
 
     // The journal hears of the snapshot only at the first write, so a switch that writes nothing leaves nothing to recover.
-    fn before_write(&mut self) {
+    fn before_write(&mut self) -> Result<(), Thrown> {
         if !self.modified
             && let Some(id) = &self.backup_id
         {
-            self.sink.backup(id);
+            self.sink.backup(id).map_err(Thrown::Failed)?;
         }
         self.modified = true;
+        Ok(())
     }
 
     fn wait_for_process(&mut self) -> Result<(), Thrown> {
@@ -513,13 +521,13 @@ impl Switch<'_> {
             return Ok(());
         }
         let signed_in = self.active_user()?.map(i128::from);
-        let Some(users) = self
-            .platform
-            .files
-            .read(&self.login_users_path)
-            .ok()
-            .and_then(|bytes| parse_login_users(&String::from_utf8_lossy(&bytes)).ok())
-        else {
+        let Some(users) = read_launcher_bytes(
+            self.platform.files.as_ref(),
+            &self.login_users_path,
+            MAX_VDF_BYTES,
+        )
+        .ok()
+        .and_then(|bytes| parse_login_users(&String::from_utf8_lossy(&bytes)).ok()) else {
             return Ok(());
         };
         let login = self.account.login.trim().to_lowercase();
@@ -559,14 +567,15 @@ impl Switch<'_> {
             self.take_snapshot()?;
 
             // Read afresh: Steam has just exited and may have rewritten the file.
-            let bytes = self
-                .platform
-                .files
-                .read(&self.login_users_path)
+            let bytes = read_launcher_bytes(
+                self.platform.files.as_ref(),
+                &self.login_users_path,
+                MAX_VDF_BYTES,
+            )?;
+            let text =
+                std::str::from_utf8(&bytes).map_err(|_| Thrown::Failed(NOT_UTF8.to_owned()))?;
+            let rewrite = plan_auto_login_rewrite(text, &target.steam_id64)
                 .map_err(|error| Thrown::Failed(error.to_string()))?;
-            let rewrite =
-                plan_auto_login_rewrite(&String::from_utf8_lossy(&bytes), &target.steam_id64)
-                    .map_err(|error| Thrown::Failed(error.to_string()))?;
             self.mark(STEP.file, JobStepStatus::Running, "");
             if !marks_only(&rewrite.text, &target.steam_id64) {
                 return Err(Thrown::Failed(UNWRITABLE_LAYOUT.to_owned()));
@@ -578,7 +587,7 @@ impl Switch<'_> {
                     "Already marked as most recent.",
                 );
             } else {
-                self.before_write();
+                self.before_write()?;
                 write_login_users(
                     self.platform.files.as_ref(),
                     &self.login_users_path,
@@ -604,7 +613,7 @@ impl Switch<'_> {
                     format!("AutoLoginUser is already {name}."),
                 );
             } else {
-                self.before_write();
+                self.before_write()?;
                 set_auto_login_user(self.platform.registry.as_ref(), name)?;
                 self.mark(
                     STEP.registry_user,
@@ -625,7 +634,7 @@ impl Switch<'_> {
                     "RememberPassword is already 1.",
                 );
             } else {
-                self.before_write();
+                self.before_write()?;
                 set_remember_password(self.platform.registry.as_ref())?;
                 self.mark(
                     STEP.registry_remember,

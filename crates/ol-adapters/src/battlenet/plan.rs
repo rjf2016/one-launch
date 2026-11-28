@@ -135,6 +135,7 @@ impl BattlenetAdapter<'_> {
             .as_ref()
             .is_some_and(|(_, prefs)| prefs.display_exit_prompt == Some(true));
         let mut warnings: Vec<String> = Vec::new();
+        let mut unclear = None;
         let mut notes: Vec<String> = Vec::new();
         let log_dir = self.log_dir();
 
@@ -291,6 +292,9 @@ impl BattlenetAdapter<'_> {
             ));
         } else if let (true, Some(stored)) = (uses_stored, &stored) {
             let stored_name = self.stored_value_name(account.id.as_deref());
+            if let Some(name) = &stored_name {
+                unclear = self.unclear_token(name)?;
+            }
             let is_stored = |token_name: &str| {
                 stored_name
                     .as_deref()
@@ -629,6 +633,9 @@ impl BattlenetAdapter<'_> {
             ));
         }
 
+        if let Some(unclear) = &unclear {
+            warnings.insert(0, unclear.clone());
+        }
         let plan = SwitchPlan {
             launcher: LauncherId::Battlenet,
             account: PlanAccount {
@@ -647,7 +654,7 @@ impl BattlenetAdapter<'_> {
             steps,
             warnings,
             notes,
-            executable: true,
+            executable: unclear.is_none(),
             generated_at: ol_store::iso_timestamp(self.platform.clock.now()),
         };
         let login_first = file_write.as_ref().is_some_and(|write| write.noop);

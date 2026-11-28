@@ -384,7 +384,7 @@ impl Switch<'_> {
             self.config_exists,
         )
         .map_err(|error| Thrown::Failed(error.to_string()))?;
-        self.sink.backup(&taken.id);
+        self.sink.backup(&taken.id).map_err(Thrown::Failed)?;
         self.backup_id = Some(taken.id);
         self.mark(STEP.backup, JobStepStatus::Done, taken.path);
         Ok(())
@@ -414,6 +414,11 @@ impl Switch<'_> {
         let existing = self.battlenet.read_tokens()?;
         let registry = self.platform.registry.as_ref();
         let mut changes = 0;
+        if let Some(wanted) = wanted
+            && let Some(unclear) = self.battlenet.unclear_token(&wanted.name)?
+        {
+            return Err(Thrown::Failed(unclear));
+        }
         if let Some(wanted) = wanted {
             let in_place = existing
                 .iter()
@@ -972,6 +977,14 @@ pub fn run_switch(
     let adapter = ServiceError::adapter(LauncherId::Battlenet);
     let started_at = ol_store::iso_timestamp(platform.clock.now());
     let (plan, context) = battlenet.build_switch_plan(account).map_err(&adapter)?;
+    if !plan.executable {
+        return Err(adapter(AdapterError::SwitchBlocked(
+            plan.warnings
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "This switch cannot run.".to_owned()),
+        )));
+    }
     if context.running && !context.already_active && !options.confirm_close {
         let running_game = battlenet.running_game().map_err(&adapter)?;
         return Err(adapter(AdapterError::ConfirmationRequired {

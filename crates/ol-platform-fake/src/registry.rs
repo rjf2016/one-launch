@@ -1,8 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard};
 
 use ol_platform_api::{
-    Hive, RegistryData, RegistryError, RegistryNamedValue, RegistryReader, RegistryWriter,
+    Hive, RegistryData, RegistryError, RegistryKind, RegistryNamedValue, RegistryReader,
+    RegistryWriter,
 };
 
 use crate::OpLog;
@@ -23,6 +24,7 @@ struct Entry {
 #[derive(Default)]
 struct State {
     values: BTreeMap<String, Entry>,
+    other_kinds: BTreeSet<String>,
     fail_next_write: Option<String>,
 }
 
@@ -53,6 +55,13 @@ impl FakeRegistry {
                 value,
             },
         );
+    }
+
+    // Puts a value there of a type the fake cannot hold, such as a REG_MULTI_SZ: the typed reads and the listing pass it over, as the real port's do, and only `kind_of` sees it. A write over it replaces it.
+    pub fn seed_other_kind(&self, path: &str) {
+        let mut state = self.state();
+        state.values.remove(&path.to_lowercase());
+        state.other_kinds.insert(path.to_lowercase());
     }
 
     pub fn remove(&self, path: &str) {
@@ -131,6 +140,7 @@ impl FakeRegistry {
             ),
             None => self.log.record("reg.delete", [("path", path.into())]),
         }
+        state.other_kinds.remove(&path.to_lowercase());
         match value {
             Some(value) => {
                 state.values.insert(
@@ -208,6 +218,23 @@ impl RegistryReader for FakeRegistry {
             }
         }
         Ok(keys)
+    }
+
+    fn kind_of(
+        &self,
+        hive: Hive,
+        key: &str,
+        name: &str,
+    ) -> Result<Option<RegistryKind>, RegistryError> {
+        let path = path(hive, key, name);
+        if self.state().other_kinds.contains(&path.to_lowercase()) {
+            return Ok(Some(RegistryKind::Other));
+        }
+        Ok(self.value(&path).map(|value| match value {
+            RegistryValue::Text(_) => RegistryKind::Text,
+            RegistryValue::Dword(_) => RegistryKind::Dword,
+            RegistryValue::Binary(_) => RegistryKind::Binary,
+        }))
     }
 }
 
@@ -380,6 +407,29 @@ mod tests {
                 json!({ "k": "plat", "op": "reg.set", "path": r"HKCU\Software\Example\Launcher\Token", "value": "binary" })
             ]
         );
+    }
+
+    #[test]
+    fn a_value_of_a_type_the_fake_cannot_hold_reads_as_there_and_of_another_type() {
+        let registry = FakeRegistry::new(OpLog::new());
+        let path = r"HKCU\Software\Example\Launcher\Name";
+        registry.seed_other_kind(path);
+        assert_eq!(registry.get_string(Hive::Hkcu, KEY, "Name").unwrap(), None);
+        assert_eq!(registry.get_dword(Hive::Hkcu, KEY, "Name").unwrap(), None);
+        assert!(registry.list_values(Hive::Hkcu, KEY).unwrap().is_empty());
+        assert!(registry.dump().is_empty());
+        assert_eq!(
+            registry.kind_of(Hive::Hkcu, KEY, "NAME").unwrap(),
+            Some(RegistryKind::Other)
+        );
+        registry.set_string(Hive::Hkcu, KEY, "Name", "b").unwrap();
+        assert_eq!(
+            registry.kind_of(Hive::Hkcu, KEY, "Name").unwrap(),
+            Some(RegistryKind::Text)
+        );
+        registry.seed_other_kind(path);
+        registry.delete_value(Hive::Hkcu, KEY, "Name").unwrap();
+        assert_eq!(registry.kind_of(Hive::Hkcu, KEY, "Name").unwrap(), None);
     }
 
     #[test]

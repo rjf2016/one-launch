@@ -350,3 +350,53 @@ fn an_auto_login_user_is_compared_only_with_an_account_marked_most_recent() {
         )
     );
 }
+
+#[test]
+fn steam_is_started_only_through_steam_exe_in_the_folder_it_was_found_in() {
+    let world = world();
+    let steam_exe = r"HKCU\Software\Valve\Steam\SteamExe";
+    let steam_dir = world.scratch.join("Steam");
+    let elsewhere = world.scratch.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let own = SteamAdapter::new(&world.platform, &world.config)
+        .detect_install()
+        .unwrap()
+        .unwrap();
+    assert!(ol_formats::winpath::same_path(
+        &own.exe_path,
+        steam_dir.join("steam.exe").to_str().unwrap()
+    ));
+    for planted in [
+        elsewhere.join("steam.exe"),
+        elsewhere.join("other.exe"),
+        steam_dir.join("other.exe"),
+        steam_dir.join("config").join("steam.exe"),
+    ] {
+        fs::write(&planted, b"").unwrap();
+        world.registry.seed(
+            steam_exe,
+            RegistryValue::Text(planted.to_str().unwrap().to_owned()),
+        );
+        let install = SteamAdapter::new(&world.platform, &world.config)
+            .detect_install()
+            .unwrap()
+            .unwrap();
+        assert_eq!(install.exe_path, own.exe_path, "{}", planted.display());
+    }
+    let spelled = steam_dir
+        .join("STEAM.EXE")
+        .to_str()
+        .unwrap()
+        .replace('\\', "/");
+    world
+        .registry
+        .seed(steam_exe, RegistryValue::Text(spelled.clone()));
+    let install = SteamAdapter::new(&world.platform, &world.config)
+        .detect_install()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        install.exe_path,
+        ol_formats::winpath::normalize_launcher_path(&spelled)
+    );
+}

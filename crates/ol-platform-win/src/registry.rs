@@ -3,7 +3,8 @@
 use std::fmt::Write as _;
 
 use ol_platform_api::{
-    Hive, RegistryData, RegistryError, RegistryNamedValue, RegistryReader, RegistryWriter,
+    Hive, RegistryData, RegistryError, RegistryKind, RegistryNamedValue, RegistryReader,
+    RegistryWriter,
 };
 use windows::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, WIN32_ERROR,
@@ -410,6 +411,26 @@ impl RegistryReader for WindowsRegistry {
         search(&opened, names, "", &text.to_lowercase(), 0, &mut found);
         found.sort_by_cached_key(|path| format!("{}\\", path.to_lowercase()));
         Ok(found)
+    }
+
+    fn kind_of(
+        &self,
+        hive: Hive,
+        key: &str,
+        name: &str,
+    ) -> Result<Option<RegistryKind>, RegistryError> {
+        whole(&[name])?;
+        let Some(opened) = open(hive, key, KEY_QUERY_VALUE)? else {
+            return Ok(None);
+        };
+        let found =
+            query(&opened, name).map_err(|code| failed("read", hive, key, Some(name), code))?;
+        Ok(found.map(|(kind, bytes)| match kind {
+            REG_SZ => RegistryKind::Text,
+            REG_DWORD if bytes.len() == 4 => RegistryKind::Dword,
+            REG_BINARY => RegistryKind::Binary,
+            _ => RegistryKind::Other,
+        }))
     }
 }
 

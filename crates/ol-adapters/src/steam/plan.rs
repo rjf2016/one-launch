@@ -16,7 +16,10 @@ use super::{
     session_age_days,
 };
 use crate::AdapterError;
-use crate::files::{MAX_VDF_BYTES, read_launcher_text};
+use crate::files::{MAX_VDF_BYTES, read_launcher_bytes};
+
+// A byte that is not UTF-8 would be written back as U+FFFD, so such a file is never rewritten.
+pub const NOT_UTF8: &str = "loginusers.vdf holds bytes that are not UTF-8 text; One Launch will not rewrite it. Start Steam by hand and close it, so that it writes the file again, then try again.";
 
 pub struct StepIds {
     pub close: &'static str,
@@ -139,8 +142,11 @@ impl SteamAdapter<'_> {
         let mut notes: Vec<String> = Vec::new();
         let mut text: Option<String> = None;
         let mut users: Vec<SteamLoginUser> = Vec::new();
+        let mut not_utf8 = false;
         if files.exists(&login_users_path) {
-            let read = read_launcher_text(files, &login_users_path, MAX_VDF_BYTES)?;
+            let bytes = read_launcher_bytes(files, &login_users_path, MAX_VDF_BYTES)?;
+            not_utf8 = std::str::from_utf8(&bytes).is_err();
+            let read = String::from_utf8_lossy(&bytes).into_owned();
             match parse_login_users(&read) {
                 Ok(parsed) => {
                     users = parsed;
@@ -549,6 +555,18 @@ impl SteamAdapter<'_> {
         if unwritable {
             warnings.insert(0, UNWRITABLE_LAYOUT.to_owned());
         }
+        let not_utf8 = not_utf8 && !already_active;
+        if not_utf8 {
+            warnings.insert(0, NOT_UTF8.to_owned());
+        }
+        let unclear = if already_active {
+            None
+        } else {
+            self.unclear_registry()?
+        };
+        if let Some(unclear) = &unclear {
+            warnings.insert(0, unclear.clone());
+        }
         let plan = SwitchPlan {
             launcher: LauncherId::Steam,
             account: PlanAccount {
@@ -567,7 +585,7 @@ impl SteamAdapter<'_> {
             steps,
             warnings,
             notes,
-            executable: !unwritable,
+            executable: !unwritable && !not_utf8 && unclear.is_none(),
             generated_at: ol_store::iso_timestamp(now),
         };
         Ok((
