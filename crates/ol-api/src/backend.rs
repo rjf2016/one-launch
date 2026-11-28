@@ -717,11 +717,12 @@ fn keep_for_rollback(data_dir: &Path, log: &Log) {
     }
 }
 
+fn held(thread: &Thread) -> MutexGuard<'_, Option<JoinHandle<()>>> {
+    thread.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn take(thread: &Thread) -> Option<JoinHandle<()>> {
-    match thread.lock() {
-        Ok(mut thread) => thread.take(),
-        Err(poisoned) => poisoned.into_inner().take(),
-    }
+    held(thread).take()
 }
 
 impl Backend {
@@ -1333,11 +1334,15 @@ impl Backend {
         if self.commands.send_blocking(Command::Drain(reply)).is_ok() {
             let _ = drained.recv_blocking();
         }
-        if let Some(job) = take(&self.job_thread) {
+        // A second caller waits on the slot's lock until the first has joined, so none returns before the thread has ended.
+        let mut job = held(&self.job_thread);
+        if let Some(job) = job.take() {
             let _ = job.join();
         }
+        drop(job);
         self.commands.close();
-        if let Some(thread) = take(&self.thread) {
+        let mut thread = held(&self.thread);
+        if let Some(thread) = thread.take() {
             let _ = thread.join();
         }
         self.updates.closed.store(true, Ordering::SeqCst);
@@ -1434,6 +1439,7 @@ struct UpdateDesk {
     slot: Arc<UpdateSlot>,
     version: String,
     ports: Option<UpdatePorts>,
+    stopped: bool,
     commands: WeakSender<Command>,
     // Moves at every arm and disarm, so a timer that fires after it was disarmed or replaced is not heard.
     arm: u64,
@@ -1450,6 +1456,7 @@ impl UpdateDesk {
             slot,
             version: version.to_owned(),
             ports: None,
+            stopped: false,
             commands,
             arm: 0,
             timer: None,
@@ -1464,13 +1471,26 @@ impl UpdateDesk {
         self.slot.status()
     }
 
-    fn fit(&mut self, kit: UpdatesKit, auto: bool) {
+    fn fit(&mut self, kit: UpdatesKit, auto: Option<bool>) {
+        let log = self.log.child("updates");
         if self.ports.is_some() {
-            self.log
-                .child("updates")
-                .warn("a second updater kit was ignored", ());
+            log.warn("a second updater kit was ignored", ());
             return;
         }
+        if self.stopped {
+            log.warn(
+                "an updater kit handed in after the shut down began was ignored",
+                (),
+            );
+            return;
+        }
+        let auto = auto.unwrap_or_else(|| {
+            log.warn(
+                "the Automatic updates setting could not be read; automatic updates are off for this run",
+                (),
+            );
+            false
+        });
         let (version, this_copy) = running_version(&self.version, kit.this_copy);
         let keys: Vec<ReleaseKey<'_>> = kit
             .keys
@@ -1750,6 +1770,13 @@ impl Serving {
         log.info("exit", ());
     }
 
+    fn follow_automatic_updates(&mut self, key: SettingKey, value: &str) {
+        if key == SettingKey::UpdatesAuto {
+            let on = value == "true" || value == "1";
+            self.updates.event(|updates| ((), updates.set_auto(on)));
+        }
+    }
+
     fn follow_stored_level(&self, store: &Store) {
         let stored = store
             .setting(SettingKey::LogLevel)
@@ -1853,10 +1880,7 @@ impl Serving {
                         json!({ "key": key.as_str(), "value": value }),
                     );
                     self.changed(key, Some(&value));
-                    if key == SettingKey::UpdatesAuto {
-                        let on = value == "true" || value == "1";
-                        self.updates.event(|updates| ((), updates.set_auto(on)));
-                    }
+                    self.follow_automatic_updates(key, &value);
                     if key == SettingKey::ArtworkAutoFetch && value == "false" {
                         let dropped = self.artwork.service.queue.drop_automatic();
                         ipc.info("automatic artwork dropped", json!({ "dropped": dropped }));
@@ -1880,15 +1904,18 @@ impl Serving {
                 }
             }
             #[cfg(feature = "fake")]
-            Command::SeedSetting(key, value, reply) => said.answer(
-                &reply,
-                store.and_then(|store| {
+            Command::SeedSetting(key, value, reply) => {
+                let seeded = store.and_then(|store| {
                     if !key.is_main_only() {
                         store.set_setting(key, &value)?;
                     }
                     Ok(())
-                }),
-            ),
+                });
+                if seeded.is_ok() {
+                    self.follow_automatic_updates(key, &value);
+                }
+                said.answer(&reply, seeded);
+            }
             Command::WatchSettings(changes) => self.settings_watch = Some(changes),
             Command::VaultStatus(reply) => said.answer(
                 &reply,
@@ -2359,7 +2386,7 @@ impl Serving {
                 let auto = store
                     .ok()
                     .and_then(|store| store.settings().ok())
-                    .is_none_or(|settings| settings.toggle(SettingKey::UpdatesAuto));
+                    .map(|settings| settings.toggle(SettingKey::UpdatesAuto));
                 self.updates.fit(*kit, auto);
             }
             Command::UpdateStatus(reply) => said.answer(&reply, Ok(self.updates.status())),
@@ -2404,6 +2431,7 @@ impl Serving {
                     .event(|updates| ((), updates.downloaded(answer)));
             }
             Command::StopUpdates => {
+                self.updates.stopped = true;
                 self.updates.event(|updates| ((), updates.stop()));
             }
             Command::Copy(account_id, field, reply) => {
