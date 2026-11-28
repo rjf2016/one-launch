@@ -6,8 +6,12 @@ on:
       - 'installer/**'
       - 'xtask/**'
       - 'crates/**'
+      - 'oracle/takeover/**'
+      - 'oracle/assets/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'LICENSE'
       - '.github/workflows/installer.yml'
   workflow_dispatch:
 
@@ -54,14 +58,18 @@ jobs:
         id: electron
         env:
           GH_TOKEN: ${{ github.token }}
+          # The last release of the Electron app, the one installed copies are taken over from. 1.0.0-beta.3 was never published.
+          ELECTRON_VERSION: '1.0.0-beta.2'
         run: |
+          $name = "OneLaunch-$($env:ELECTRON_VERSION)-setup.exe"
           $dir = Join-Path $env:RUNNER_TEMP 'electron-release'
           $null = New-Item -ItemType Directory -Force -Path $dir
-          gh release download v1.0.0-beta.3 --repo rjf2016/one-launch --pattern 'OneLaunch-1.0.0-beta.3-setup.exe' --pattern 'latest.yml' --dir $dir
+          gh release download "v$($env:ELECTRON_VERSION)" --repo rjf2016/one-launch --pattern $name --pattern 'latest.yml' --dir $dir
           if ($LASTEXITCODE -ne 0) { throw 'gh release download failed' }
-          $setup = Join-Path $dir 'OneLaunch-1.0.0-beta.3-setup.exe'
+          $setup = Join-Path $dir $name
           $manifest = Get-Content -Raw -LiteralPath (Join-Path $dir 'latest.yml')
-          if ($manifest -notmatch '(?m)^path:\s*["'']?OneLaunch-1\.0\.0-beta\.3-setup\.exe["'']?\s*$') { throw 'latest.yml does not name OneLaunch-1.0.0-beta.3-setup.exe' }
+          $named = '(?m)^path:\s*["'']?' + [regex]::Escape($name) + '["'']?\s*$'
+          if ($manifest -notmatch $named) { throw "latest.yml does not name $name" }
           if ($manifest -notmatch '(?m)^sha512:\s*["'']?([A-Za-z0-9+/=]+)["'']?\s*$') { throw 'latest.yml has no top-level sha512' }
           $expected = $Matches[1]
           # Both files come from the same release, so a match shows only that the download is whole, not who made the installer.
