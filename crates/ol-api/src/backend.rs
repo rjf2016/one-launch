@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -14,7 +14,8 @@ use ol_model::{
 use ol_platform_api::http::HttpClient;
 use ol_platform_api::update_http::{ReleaseTag, UpdateHttp};
 use ol_platform_api::{
-    CancelToken, Clipboard, Clock, DataProtector, InstallerStart, Shell, WebPage,
+    CancelToken, Clipboard, Clock, DataProtector, InstallerStart, LoginItem, LoginItemError, Shell,
+    WebPage,
 };
 use ol_services::accounts::{self, AccountError, AccountPatch, NewAccount};
 use ol_services::artwork::{
@@ -150,6 +151,15 @@ impl From<AutostartError> for ApiError {
     fn from(error: AutostartError) -> Self {
         Self {
             code: error.code(),
+            message: error.to_string(),
+        }
+    }
+}
+
+impl From<LoginItemError> for ApiError {
+    fn from(error: LoginItemError) -> Self {
+        Self {
+            code: "INTERNAL",
             message: error.to_string(),
         }
     }
@@ -582,7 +592,34 @@ pub struct Backend {
     data_dir: PathBuf,
     version: String,
     updates: Arc<UpdateSlot>,
+    autostart: Arc<OnceLock<Autostart>>,
     log: Log,
+}
+
+// The login item the app handed in, and whether this copy may start with Windows at all.
+struct Autostart {
+    item: Arc<dyn LoginItem>,
+    copy: Result<(), UpdateUnavailable>,
+}
+
+impl Autostart {
+    // A copy that may not is never asked about, and a read that fails reads as off.
+    fn status(&self, log: &Log) -> AutostartStatus {
+        if self.copy.is_err() {
+            return install::autostart_status_of(self.copy);
+        }
+        let open_at_login = self.item.starts_at_login().unwrap_or_else(|error| {
+            log.child("ipc").warn(
+                "autostart status could not be read",
+                json!({ "error": error.to_string() }),
+            );
+            false
+        });
+        AutostartStatus {
+            available: true,
+            open_at_login,
+        }
+    }
 }
 
 pub struct BackendStart {
@@ -762,6 +799,7 @@ impl Backend {
             data_dir: folder,
             version,
             updates,
+            autostart: Arc::default(),
             log,
         }
     }
@@ -885,7 +923,12 @@ impl Backend {
             data_dir: self.data_dir.clone(),
             log_dir: Folder::Logs.path(&self.data_dir),
             db_path: ol_store::database_path(&self.data_dir),
-            build: install::build_label(),
+            build: self
+                .autostart
+                .get()
+                .map_or_else(install::build_label, |fitted| {
+                    install::build_label_of(fitted.copy)
+                }),
         }
     }
 
@@ -953,12 +996,31 @@ impl Backend {
             .install_at_quit(exit_code, &*fitted.installer);
     }
 
-    pub fn autostart_status(&self) -> AutostartStatus {
-        install::autostart_status()
+    // Until this is called Start with Windows is off for this copy and nothing is ever asked; the first item is the one used. `copy` is whether this copy may start with Windows, `per_user_install`'s answer, which also tells the Build row whether this is the installed build.
+    pub fn use_login_item(&self, item: Arc<dyn LoginItem>, copy: Result<(), UpdateUnavailable>) {
+        if self.autostart.set(Autostart { item, copy }).is_err() {
+            self.log
+                .child("ipc")
+                .warn("a second login item was ignored", ());
+        }
     }
 
+    pub fn autostart_status(&self) -> AutostartStatus {
+        self.autostart
+            .get()
+            .map_or_else(install::autostart_status, |fitted| fitted.status(&self.log))
+    }
+
+    // Answers the status read back from Windows, which need not be the one asked for.
     pub fn set_autostart(&self, open_at_login: bool) -> Result<AutostartStatus, ApiError> {
-        let status = install::set_autostart(open_at_login)?;
+        let status = match self.autostart.get() {
+            None => install::set_autostart(open_at_login)?,
+            Some(fitted) => {
+                fitted.copy.map_err(|_| AutostartError::Unavailable)?;
+                fitted.item.set(open_at_login)?;
+                fitted.status(&self.log)
+            }
+        };
         self.log
             .child("ipc")
             .info("autostart updated", json!({ "openAtLogin": open_at_login }));

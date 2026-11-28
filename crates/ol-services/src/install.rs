@@ -1,6 +1,15 @@
-// What Start with Windows and the updater can do for this copy. Both need a copy the installer put in place (slice 6); until then every copy is a development copy, and both say so.
+// What Start with Windows and the updater can do for this copy. Both need a per-user copy the installer put in place, running on the default data folder; a copy that has been told nothing is a development copy, and both say so.
 
+use ol_formats::winpath;
 use thiserror::Error;
+
+use crate::win32;
+
+// electron-builder names the installer's key UUIDv5(appId, its own namespace).
+pub const INSTALLER_GUID: &str = "37275e3e-77ba-54aa-bc32-31551d28dc0d";
+pub const INSTALL_REGISTRY_KEY: &str = r"Software\37275e3e-77ba-54aa-bc32-31551d28dc0d";
+pub const INSTALL_LOCATION_VALUE: &str = "InstallLocation";
+pub const UNINSTALLER_NAME: &str = "Uninstall OneLaunch.exe";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateUnavailable {
@@ -102,7 +111,70 @@ impl AutostartError {
     }
 }
 
-// No copy is installed yet: the one rule of the Electron app that every copy of this build meets first is that it was not packaged.
+// Where the data folder came from. `Env` is the Electron development run's environment variable, which this app does not read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataDirSource {
+    Default,
+    Flag,
+    Env,
+}
+
+// The installer's `InstallLocation` under the current user's key, as the registry gave it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallLocation {
+    Found(String),
+    Missing,
+    Unreadable,
+}
+
+pub struct InstallInput<'a> {
+    // Whether the app's build is the one the installer ships.
+    pub installed_build: bool,
+    pub data_dir_source: DataDirSource,
+    pub exe_path: &'a str,
+    pub file_exists: &'a dyn Fn(&str) -> bool,
+    pub install_location: &'a dyn Fn() -> InstallLocation,
+}
+
+// Whether this is a per-user install's exe running on the default data folder. Each check is asked only once the ones before it passed.
+pub fn per_user_install(input: &InstallInput<'_>) -> Result<(), UpdateUnavailable> {
+    if !input.installed_build {
+        return Err(UpdateUnavailable::Development);
+    }
+    if input.data_dir_source != DataDirSource::Default {
+        return Err(UpdateUnavailable::CustomDataFolder);
+    }
+    let exe_dir = win32::dirname(input.exe_path);
+    if !(input.file_exists)(&winpath::join(&[&exe_dir, UNINSTALLER_NAME])) {
+        return Err(UpdateUnavailable::NotInstalled);
+    }
+    match (input.install_location)() {
+        InstallLocation::Found(location)
+            if !location.is_empty() && winpath::same_path(&location, &exe_dir) =>
+        {
+            Ok(())
+        }
+        _ => Err(UpdateUnavailable::AllUsersInstall),
+    }
+}
+
+// A scripted release feed, the fake-launchers build's, lets any copy update without looking at the install.
+pub fn update_availability(
+    scripted_feed: bool,
+    input: &InstallInput<'_>,
+) -> Result<(), UpdateUnavailable> {
+    if scripted_feed {
+        return Ok(());
+    }
+    per_user_install(input)
+}
+
+// Only a per-user install has an uninstaller that removes this user's entry: a development run or a scratch data folder must never become the copy Windows starts.
+pub fn login_item_available(input: &InstallInput<'_>) -> bool {
+    per_user_install(input).is_ok()
+}
+
+// A copy that has been told nothing: the app hands what it worked out at start to the backend, and until then a copy is a development copy.
 pub const fn this_copy() -> Result<(), UpdateUnavailable> {
     Err(UpdateUnavailable::Development)
 }
@@ -115,20 +187,29 @@ pub const fn update_status() -> UpdateStatus {
 }
 
 pub const fn autostart_status() -> AutostartStatus {
+    autostart_status_of(this_copy())
+}
+
+// What a copy that is not asked shows: available or not, and off.
+pub const fn autostart_status_of(copy: Result<(), UpdateUnavailable>) -> AutostartStatus {
     AutostartStatus {
-        available: this_copy().is_ok(),
+        available: copy.is_ok(),
         open_at_login: false,
     }
 }
 
-// The login item itself comes with the installer: until then no copy is one Windows may start at sign-in.
+// Without a login item handed in, no copy is one Windows may start at sign-in.
 pub const fn set_autostart(_open_at_login: bool) -> Result<AutostartStatus, AutostartError> {
     Err(AutostartError::Unavailable)
 }
 
 // What the Build row says.
 pub const fn build_label() -> &'static str {
-    match this_copy() {
+    build_label_of(this_copy())
+}
+
+pub const fn build_label_of(copy: Result<(), UpdateUnavailable>) -> &'static str {
+    match copy {
         Err(UpdateUnavailable::Development) => "Development",
         _ => "Packaged",
     }

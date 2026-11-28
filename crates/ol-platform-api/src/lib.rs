@@ -9,10 +9,10 @@ pub mod update_http;
 
 pub use ports::{
     CancelToken, Clipboard, ClipboardError, Clock, FileReader, FileWriter, Files, Hive,
-    InstallerStart, Platform, ProcessArg, ProcessError, ProcessInfo, ProcessLister, ProcessRunner,
-    Processes, Registry, RegistryData, RegistryError, RegistryNamedValue, RegistryReader,
-    RegistryWriter, RiotLaunchError, RiotLaunchRequest, RiotLocalLaunch, Shell, ShellError,
-    WebPage,
+    InstallerStart, LOGIN_ITEM_NAME, LoginItem, LoginItemError, Platform, ProcessArg, ProcessError,
+    ProcessInfo, ProcessLister, ProcessRunner, Processes, Registry, RegistryData, RegistryError,
+    RegistryNamedValue, RegistryReader, RegistryWriter, RiotLaunchError, RiotLaunchRequest,
+    RiotLocalLaunch, Shell, ShellError, WebPage,
 };
 
 use thiserror::Error;

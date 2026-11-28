@@ -28,6 +28,17 @@ pub mod settings {
     };
 }
 
+// Which copy this is: what the app works out at start and hands in with `Backend::use_login_item` and `UpdatesKit::this_copy`.
+pub mod install {
+    pub use ol_platform_api::{LOGIN_ITEM_NAME, LoginItem, LoginItemError};
+    pub use ol_services::data_dir_flag::{DATA_DIR_FLAG, DataDirFlagError, data_dir_from_args};
+    pub use ol_services::install::{
+        DataDirSource, INSTALL_LOCATION_VALUE, INSTALL_REGISTRY_KEY, INSTALLER_GUID, InstallInput,
+        InstallLocation, UNINSTALLER_NAME, UpdateUnavailable, login_item_available,
+        per_user_install, update_availability,
+    };
+}
+
 // What the app hands the updater, and what the Version row shows of it.
 pub mod updates {
     pub use crate::backend::{TrustedKey, UpdatesKit};
