@@ -210,7 +210,12 @@ impl UpdateHttp for ScriptedUpdates {
         }
         let (answer, mut body) = self.answer(request, UpdateCall::Download)?;
         let end = if is_ok(answer.status) {
-            body.run_hooks();
+            if answer
+                .declared
+                .is_none_or(|declared| declared <= request.limit)
+            {
+                body.run_hooks();
+            }
             copy_body(
                 request,
                 answer.declared,
@@ -427,6 +432,45 @@ mod tests {
             http.send(&installer(10)).unwrap().body.as_deref(),
             Ok(b"1234567890".as_slice())
         );
+    }
+
+    #[test]
+    fn the_leading_hooks_run_only_for_a_body_that_is_read() {
+        let ran = Arc::new(AtomicUsize::new(0));
+        let http = ScriptedUpdates::new({
+            let ran = Arc::clone(&ran);
+            move |_| {
+                let ran = Arc::clone(&ran);
+                Ok(in_parts(
+                    Some(9),
+                    vec![
+                        Part::run(move || {
+                            ran.fetch_add(1, Ordering::SeqCst);
+                        }),
+                        bytes("123456789"),
+                    ],
+                ))
+            }
+        });
+        let fetched = fetch(&http, &installer(8), &CancelToken::new());
+        assert_eq!(
+            fetched.result.unwrap().body,
+            BodyEnd::TooLarge(TooLarge::Declared(9))
+        );
+        assert_eq!(
+            http.send(&installer(8)).unwrap().body,
+            Err(TooLarge::Declared(9))
+        );
+        assert_eq!(ran.load(Ordering::SeqCst), 0);
+
+        let fetched = fetch(&http, &installer(9), &CancelToken::new());
+        assert_eq!(fetched.result.unwrap().body, BodyEnd::Complete(9));
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            http.send(&installer(9)).unwrap().body.as_deref(),
+            Ok(b"123456789".as_slice())
+        );
+        assert_eq!(ran.load(Ordering::SeqCst), 2);
     }
 
     #[test]

@@ -87,6 +87,29 @@ fn is_downloading_at_100(state: &Value) -> bool {
     state["state"] == "downloading" && state["percent"] == 100
 }
 
+// What the updater showed in a step, each state once in a row, to hold against the recording's.
+fn shown(
+    seen: Vec<Value>,
+    last_state: &mut Option<Value>,
+    condition: &str,
+    at: &str,
+) -> Vec<Value> {
+    let mut states = Vec::new();
+    for state in seen {
+        let state = normalised(state, condition);
+        assert!(
+            !is_downloading_at_100(&state),
+            "{at}: the updater showed a downloading at 100"
+        );
+        if last_state.as_ref() == Some(&state) {
+            continue;
+        }
+        *last_state = Some(state.clone());
+        states.push(state);
+    }
+    states
+}
+
 enum Work {
     Check,
     Download(ReleaseTag, ManifestFile),
@@ -438,13 +461,16 @@ impl Replay {
     }
 
     fn pending_files(&self) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(&self.pending)
-            .map(|entries| {
-                entries
-                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut names: Vec<String> = match fs::read_dir(&self.pending) {
+            Ok(entries) => entries
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => panic!(
+                "{}: the pending folder cannot be listed: {error}",
+                self.condition
+            ),
+        };
         names.sort();
         names
     }
@@ -495,15 +521,7 @@ impl Replay {
             }
 
             let seen: Vec<Value> = std::mem::take(&mut *lock(&self.shared.seen));
-            let mut states = Vec::new();
-            for state in seen {
-                let state = normalised(state, condition);
-                if is_downloading_at_100(&state) || last_state.as_ref() == Some(&state) {
-                    continue;
-                }
-                last_state = Some(state.clone());
-                states.push(state);
-            }
+            let states = shown(seen, &mut last_state, condition, &at);
             let recorded_states: Vec<Value> = step["states"]
                 .as_array()
                 .unwrap()
@@ -645,6 +663,33 @@ recordings! {
     web_installer => "web-installer",
     wrong_key => "wrong-key",
     auto_off_during_download => "auto-off-during-download",
+}
+
+#[test]
+#[should_panic(expected = "a downloading at 100")]
+fn a_downloading_at_100_the_updater_showed_fails_the_replay() {
+    let seen = vec![
+        json!({ "state": "downloading", "version": "1.0.0-beta.4", "percent": 0 }),
+        json!({ "state": "downloading", "version": "1.0.0-beta.4", "percent": 100 }),
+        json!({ "state": "ready", "version": "1.0.0-beta.4" }),
+    ];
+    shown(seen, &mut None, "update-ready", "update-ready, step timer");
+}
+
+#[test]
+#[should_panic(expected = "up-to-date: the pending folder cannot be listed")]
+fn a_pending_folder_that_cannot_be_listed_fails_the_replay() {
+    let replay = Replay::new("up-to-date");
+    fs::create_dir_all(replay.pending.parent().unwrap()).unwrap();
+    fs::write(&replay.pending, b"a file").unwrap();
+    replay.pending_files();
+}
+
+#[test]
+fn a_pending_folder_that_is_not_there_holds_nothing() {
+    let replay = Replay::new("up-to-date");
+    assert!(!replay.pending.exists());
+    assert_eq!(replay.pending_files(), Vec::<String>::new());
 }
 
 // The recorded installer request was held open until quit; here the cancel ends it and removes the temp file (triage X-18), and the request still counts as asked. The folder is empty right after the cancel.

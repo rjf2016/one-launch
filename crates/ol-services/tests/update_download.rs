@@ -374,6 +374,82 @@ fn a_pending_folder_that_is_a_link_is_refused_before_anything_is_asked_or_touche
 }
 
 #[test]
+fn an_updater_folder_that_is_a_link_is_refused_before_anything_is_asked_or_touched() {
+    for holds_pending in [true, false] {
+        let folder = Folder::new("update-download-updater-link");
+        let sibling = folder.scratch.join("sibling");
+        fs::create_dir_all(&sibling).unwrap();
+        if holds_pending {
+            fs::create_dir(sibling.join("pending")).unwrap();
+            fs::write(
+                sibling.join("pending").join("notes.txt"),
+                b"not the updater's",
+            )
+            .unwrap();
+        }
+        let updater = folder.scratch.join("one-launch-updater");
+        if std::os::windows::fs::symlink_dir(&sibling, &updater).is_err() {
+            eprintln!(
+                "this machine does not let a test make a symbolic link; the linked updater folder is skipped"
+            );
+            return;
+        }
+
+        let http = untouched();
+        let run = run(&http, &folder, &release_file(&installer_bytes(50)));
+        failed("the update could not be saved to disk", &run);
+        assert!(http.asked().is_empty());
+        if holds_pending {
+            assert_eq!(
+                sorted_names(&sibling.join("pending")),
+                vec!["notes.txt".to_owned()]
+            );
+            assert_eq!(
+                fs::read(sibling.join("pending").join("notes.txt")).unwrap(),
+                b"not the updater's"
+            );
+        } else {
+            assert!(sorted_names(&sibling).is_empty());
+        }
+        assert!(
+            fs::symlink_metadata(&updater)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+}
+
+#[test]
+fn an_updater_folder_that_is_a_file_is_refused_before_anything_is_asked() {
+    let folder = Folder::new("update-download-updater-file");
+    let updater = folder.scratch.join("one-launch-updater");
+    fs::write(&updater, b"a file").unwrap();
+
+    let http = untouched();
+    let run = run(&http, &folder, &release_file(&installer_bytes(50)));
+    failed("the update could not be saved to disk", &run);
+    assert!(http.asked().is_empty());
+    assert_eq!(fs::read(&updater).unwrap(), b"a file");
+}
+
+#[test]
+fn a_present_installer_with_the_signed_hash_but_not_the_signed_size_is_not_reused() {
+    let folder = Folder::made("update-download-reuse-size");
+    let bytes = installer_bytes(50);
+    fs::write(folder.installer(), &bytes).unwrap();
+    let release = ManifestFile {
+        size: 51,
+        ..release_file(&bytes)
+    };
+    let http = once(file(bytes.clone()));
+    let run = run(&http, &folder, &release);
+    failed(MISMATCH, &run);
+    assert_eq!(http.asked().len(), 1);
+    assert!(folder.names().is_empty());
+}
+
+#[test]
 fn a_pending_folder_that_is_a_file_is_refused_before_anything_is_asked() {
     let folder = Folder::new("update-download-pending-file");
     let updater = folder.scratch.join("one-launch-updater");

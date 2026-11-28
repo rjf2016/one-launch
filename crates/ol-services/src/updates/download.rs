@@ -53,12 +53,16 @@ pub fn download(
             "the release file is not a plain .exe name".to_owned(),
         ));
     };
+    let updater = pending.parent().ok_or(UpdateFailure::Disk)?;
+    if !is_plain_folder_or_missing(updater) {
+        return Err(UpdateFailure::Disk);
+    }
     fs::create_dir_all(pending).map_err(|_| UpdateFailure::Disk)?;
-    if !is_plain_folder(pending) {
+    if !is_plain_folder(updater) || !is_plain_folder(pending) {
         return Err(UpdateFailure::Disk);
     }
     let installer = pending.join(name.as_str());
-    if is_plain_file(&installer)
+    if is_plain_file_of(&installer, file.size)
         && sha512_of_file(&installer).is_ok_and(|measured| measured == file.sha512)
     {
         return Ok(Fetched::Ready {
@@ -133,13 +137,20 @@ fn fetch(
     }
 }
 
-fn is_plain_file(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+fn is_plain_file_of(path: &Path, size: u64) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == size)
 }
 
 // A junction or a link to a folder is not a directory here, so nothing of another folder is removed or written.
 fn is_plain_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+}
+
+fn is_plain_folder_or_missing(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata.is_dir(),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
 }
 
 // A file this or the Electron updater left; a folder or a link is not this app's to remove, and a file that will not go is left.
