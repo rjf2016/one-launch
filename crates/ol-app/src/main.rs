@@ -42,7 +42,8 @@ use ol_platform_win::tray::{MenuEntry, Tray, TrayEvent};
 use ol_platform_win::window::AppWindow;
 use ol_platform_win::window::Display;
 use ol_ui::{
-    FilePicker, LibraryLoaded, Opening, Played, Presence, QuitAnyway, RestartToUpdate, Shell,
+    FilePicker, KeptRunning, LibraryLoaded, Opening, Played, Presence, QuitAnyway, RestartToUpdate,
+    Shell,
 };
 
 use crate::args::{Args, Check, DoctorVault};
@@ -567,6 +568,30 @@ fn report_picks(picker: &FilePicker) {
     }
 }
 
+// Which ask the app's quit answers. An installer's ask stands until Keep running is answered, so whatever quits the app meanwhile answers it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum QuitFor {
+    #[default]
+    TheUser,
+    AnInstaller,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Heard {
+    AskedFromOutside,
+    KeptRunning,
+    RestartToUpdate,
+}
+
+impl QuitFor {
+    const fn after(heard: Heard) -> Self {
+        match heard {
+            Heard::AskedFromOutside => Self::AnInstaller,
+            Heard::KeptRunning | Heard::RestartToUpdate => Self::TheUser,
+        }
+    }
+}
+
 // What the window's close, the tray and the end of a Play act on: the settings that decide them, kept as the backend reports each change.
 struct Life {
     backend: Backend,
@@ -576,6 +601,7 @@ struct Life {
     close_to_tray: Cell<bool>,
     hide_to_tray: Cell<bool>,
     quitting: Cell<bool>,
+    quit_for: Rc<Cell<QuitFor>>,
     // "Quit anyway" was answered: the switch is being stopped, and the app quits when it has.
     stopping: Cell<bool>,
     quiet: bool,
@@ -753,6 +779,7 @@ fn run(
     let picker = Rc::new(RefCell::new(None));
     let failed = Rc::new(Cell::new(false));
     let failure = Rc::new(RefCell::new(None));
+    let quit_for = Rc::new(Cell::new(QuitFor::default()));
     let tray = TraySlot::default();
     gpui_platform::application()
         .with_assets(ol_ui::Assets)
@@ -762,6 +789,7 @@ fn run(
                 machine,
                 failed: failed.clone(),
                 failure: Rc::clone(&failure),
+                quit_for: Rc::clone(&quit_for),
                 tray: tray.clone(),
                 instance,
             };
@@ -779,6 +807,9 @@ fn run(
         backend.window_log().tray_removed();
     }
     backend.shut_down();
+    if quit_for.get() == QuitFor::AnInstaller {
+        backend.update_quit_asked_from_outside();
+    }
     // A run that could not start installs nothing. A capture or a probe the app quit before its report still exits with 1, but the app itself did not fail.
     backend.install_at_quit(i32::from(failure.borrow().is_some()));
     if let Some(heard) = heard {
@@ -910,6 +941,7 @@ struct Start {
     machine: Machine,
     failed: Rc<Cell<bool>>,
     failure: Rc<RefCell<Option<String>>>,
+    quit_for: Rc<Cell<QuitFor>>,
     tray: TraySlot,
     instance: Rc<Instance>,
 }
@@ -943,6 +975,7 @@ fn start(args: Args, started: Start, cx: &mut App) {
             machine,
             failed,
             failure,
+            quit_for,
             tray,
             instance,
         } = started;
@@ -975,6 +1008,7 @@ fn start(args: Args, started: Start, cx: &mut App) {
                     settings,
                     title,
                     failed: failed.clone(),
+                    quit_for,
                     tray,
                     instance,
                 },
@@ -1007,6 +1041,7 @@ struct Opened {
     settings: Settings,
     title: &'static str,
     failed: Rc<Cell<bool>>,
+    quit_for: Rc<Cell<QuitFor>>,
     tray: TraySlot,
     instance: Rc<Instance>,
 }
@@ -1068,6 +1103,7 @@ fn open(args: Args, opened: Opened, cx: &mut App) -> anyhow::Result<()> {
         settings,
         title,
         failed,
+        quit_for,
         tray,
         instance,
     } = opened;
@@ -1127,6 +1163,7 @@ fn open(args: Args, opened: Opened, cx: &mut App) -> anyhow::Result<()> {
         close_to_tray: Cell::new(SettingKey::WindowCloseToTray.default_on()),
         hide_to_tray: Cell::new(SettingKey::PlayHideToTray.default_on()),
         quitting: Cell::new(false),
+        quit_for,
         stopping: Cell::new(false),
         quiet,
         pending_maximize: Cell::new(maximized && !maximize_now),
@@ -1155,6 +1192,7 @@ fn open(args: Args, opened: Opened, cx: &mut App) -> anyhow::Result<()> {
     {
         let (life, cx) = (Rc::clone(&life), cx.to_async());
         instance.on_quit_asked_from_outside(move || {
+            life.quit_for.set(QuitFor::after(Heard::AskedFromOutside));
             let life = Rc::clone(&life);
             cx.spawn(async move |cx| request_quit(&life, cx)).detach();
         });
@@ -1172,10 +1210,16 @@ fn open(args: Args, opened: Opened, cx: &mut App) -> anyhow::Result<()> {
         move |_, _: &QuitAnyway, cx| quit_after_the_switch(&life, cx)
     })
     .detach();
+    cx.subscribe(&shell, {
+        let life = Rc::clone(&life);
+        move |_, _: &KeptRunning, _| life.quit_for.set(QuitFor::after(Heard::KeptRunning))
+    })
+    .detach();
     // Restart to update quits for real, whatever Minimize to System Tray says; the installer is started at the end of `run`.
     cx.subscribe(&shell, {
         let life = Rc::clone(&life);
         move |_, _: &RestartToUpdate, cx| {
+            life.quit_for.set(QuitFor::after(Heard::RestartToUpdate));
             life.quitting.set(true);
             let life = Rc::clone(&life);
             cx.spawn(async move |cx| quit_app(&life, cx)).detach();
@@ -1526,6 +1570,44 @@ mod tests {
             .chain(arguments)
             .map(|argument| (*argument).to_owned());
         Board::for_run(&Args::parse(arguments).unwrap())
+    }
+
+    fn quit_for(heard: &[Heard]) -> QuitFor {
+        heard
+            .iter()
+            .fold(QuitFor::default(), |_, heard| QuitFor::after(*heard))
+    }
+
+    #[test]
+    fn a_quit_answers_an_installer_from_its_ask_until_keep_running_or_restart_to_update() {
+        assert_eq!(quit_for(&[]), QuitFor::TheUser);
+        assert_eq!(quit_for(&[Heard::AskedFromOutside]), QuitFor::AnInstaller);
+        assert_eq!(
+            quit_for(&[Heard::AskedFromOutside, Heard::KeptRunning]),
+            QuitFor::TheUser
+        );
+        assert_eq!(
+            quit_for(&[
+                Heard::AskedFromOutside,
+                Heard::KeptRunning,
+                Heard::AskedFromOutside
+            ]),
+            QuitFor::AnInstaller
+        );
+        assert_eq!(
+            quit_for(&[
+                Heard::AskedFromOutside,
+                Heard::KeptRunning,
+                Heard::RestartToUpdate
+            ]),
+            QuitFor::TheUser
+        );
+        assert_eq!(
+            quit_for(&[Heard::AskedFromOutside, Heard::RestartToUpdate]),
+            QuitFor::TheUser
+        );
+        assert_eq!(quit_for(&[Heard::KeptRunning]), QuitFor::TheUser);
+        assert_eq!(quit_for(&[Heard::RestartToUpdate]), QuitFor::TheUser);
     }
 
     #[test]
