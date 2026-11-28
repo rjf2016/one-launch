@@ -414,6 +414,18 @@ impl RegistryReader for WindowsRegistry {
 }
 
 impl WindowsRegistry {
+    pub(crate) fn get_binary(
+        self,
+        hive: Hive,
+        key: &str,
+        name: &str,
+    ) -> Result<Option<Zeroizing<String>>, RegistryError> {
+        Ok(match read(hive, key, name, &[REG_BINARY])? {
+            Some(RegistryData::Binary(digits)) => Some(Zeroizing::new(digits)),
+            _ => None,
+        })
+    }
+
     fn write(
         hive: Hive,
         key: &str,

@@ -7,9 +7,13 @@ use thiserror::Error;
 use windows::Win32::Foundation::LPARAM;
 use windows::Win32::Globalization::{LCMAP_UPPERCASE, LCMapStringEx, LOCALE_NAME_INVARIANT};
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Shell::{FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+use windows::Win32::UI::Shell::{
+    FOLDERID_LocalAppData, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+};
+use windows::core::GUID;
 
 pub const APP_FOLDER: &str = "OneLaunch";
+pub const UPDATER_FOLDER: &str = "one-launch-updater";
 const MOST_LINKS: usize = 32;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -34,11 +38,19 @@ impl From<io::Error> for FolderError {
 
 // Where the installed app keeps its data: the roaming AppData folder as Windows itself gives it, which is not always what %APPDATA% says.
 pub fn real_data_folder() -> Option<PathBuf> {
-    let found =
-        unsafe { SHGetKnownFolderPath(&FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, None) }.ok()?;
-    let roaming = OsString::from_wide(unsafe { found.as_wide() });
+    known_folder(&FOLDERID_RoamingAppData).map(|roaming| roaming.join(APP_FOLDER))
+}
+
+// Where the Electron copy's updater keeps the installer it downloaded, under the local AppData folder as Windows gives it.
+pub fn updater_pending_folder() -> Option<PathBuf> {
+    known_folder(&FOLDERID_LocalAppData).map(|local| local.join(UPDATER_FOLDER).join("pending"))
+}
+
+fn known_folder(id: &GUID) -> Option<PathBuf> {
+    let found = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
+    let folder = OsString::from_wide(unsafe { found.as_wide() });
     unsafe { CoTaskMemFree(Some(found.as_ptr().cast_const().cast())) };
-    (!roaming.is_empty()).then(|| Path::new(&roaming).join(APP_FOLDER))
+    (!folder.is_empty()).then(|| PathBuf::from(folder))
 }
 
 // Each names the argument it is about: a path the app writes to can come in by more than one.
@@ -649,6 +661,25 @@ mod tests {
             key(folder.parent().unwrap()).unwrap(),
             key(&roaming).unwrap(),
             "not the folder %APPDATA% names"
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the variable is the second opinion on which folder Windows means"
+    )]
+    fn windows_names_the_local_folder_the_updater_keeps_its_download_in() {
+        let pending = updater_pending_folder().unwrap();
+        assert!(pending.is_absolute());
+        assert_eq!(pending.file_name().unwrap(), "pending");
+        let updater = pending.parent().unwrap();
+        assert_eq!(updater.file_name().unwrap(), "one-launch-updater");
+        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
+        assert_eq!(
+            key(updater.parent().unwrap()).unwrap(),
+            key(&local).unwrap(),
+            "not the folder %LOCALAPPDATA% names"
         );
     }
 

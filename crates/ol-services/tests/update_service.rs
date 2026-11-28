@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine;
@@ -847,6 +847,72 @@ mod the_installer {
         let meta = last.meta.unwrap();
         assert_eq!(meta["version"], VERSION);
         assert!(meta["error"].is_string());
+    }
+
+    #[test]
+    fn while_it_is_started_the_installer_cannot_be_written_removed_or_renamed() {
+        let tried: Arc<Mutex<Vec<(&str, bool)>>> = Arc::default();
+        let during = Arc::clone(&tried);
+        let installer = RecordingInstaller::new().during_start(move |installer| {
+            let folder = installer.parent().unwrap();
+            let mut tried = during.lock().unwrap();
+            tried.push((
+                "write",
+                fs::OpenOptions::new().write(true).open(installer).is_ok(),
+            ));
+            let moved = installer.with_extension("moved");
+            let renamed = fs::rename(installer, &moved).is_ok();
+            if renamed {
+                fs::rename(&moved, installer).unwrap();
+            }
+            tried.push(("rename", renamed));
+            tried.push(("remove", fs::remove_file(installer).is_ok()));
+            tried.push((
+                "rename folder",
+                fs::rename(folder, folder.with_extension("moved")).is_ok(),
+            ));
+        });
+        let mut rig = ready_rig(Options {
+            installer,
+            ..Options::default()
+        });
+        rig.install_at_quit(0);
+        assert_eq!(started(&rig).installer, rig.path());
+        assert_eq!(
+            *tried.lock().unwrap(),
+            [
+                ("write", false),
+                ("rename", false),
+                ("remove", false),
+                ("rename folder", false)
+            ]
+        );
+
+        let path = rig.path();
+        let moved = path.with_extension("moved");
+        fs::OpenOptions::new().write(true).open(&path).unwrap();
+        fs::rename(&path, &moved).unwrap();
+        fs::remove_file(&moved).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_installer_that_is_a_link_at_quit_is_not_started() {
+        let mut rig = ready_rig(Options::default());
+        let path = rig.path();
+        let target = path.with_extension("target");
+        fs::rename(&path, &target).unwrap();
+        if std::os::windows::fs::symlink_file(&target, &path).is_err() {
+            eprintln!("this account cannot make a file link, so the link was not tried");
+            return;
+        }
+        assert_eq!(fs::read(&path).unwrap(), BYTES);
+        rig.install_at_quit(0);
+        assert!(rig.installer.asked().is_empty());
+        assert_eq!(
+            rig.lines().pop().unwrap().message,
+            "update install refused: the downloaded file cannot be read"
+        );
     }
 
     #[test]

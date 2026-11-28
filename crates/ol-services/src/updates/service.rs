@@ -13,7 +13,9 @@ use thiserror::Error;
 use super::check::Checked;
 use super::download::Fetched;
 use super::failure::UpdateFailure;
-use super::manifest::{ManifestFile, ReleaseKey, Verified, sha512_of_file, verify_manifest};
+use super::manifest::{
+    ManifestFile, ReleaseKey, Verified, open_held, sha512_of_open, verify_manifest,
+};
 use crate::install::{UpdateStatus, UpdateStep, UpdateUnavailable};
 use crate::log::Log;
 
@@ -405,7 +407,11 @@ impl Updates {
             );
             return;
         }
-        match sha512_of_file(&update.path) {
+        let held = open_held(&update.path).and_then(|mut file| {
+            let measured = sha512_of_open(&mut file)?;
+            Ok((file, measured))
+        });
+        let held = match held {
             Err(error) => {
                 self.log.warn(
                     "update install refused: the downloaded file cannot be read",
@@ -413,21 +419,22 @@ impl Updates {
                 );
                 return;
             }
-            Ok(measured) if measured != update.sha512 => {
+            Ok((_, measured)) if measured != update.sha512 => {
                 self.log.warn(
                     "update install refused: the downloaded file changed after it was verified",
                     json!({ "version": version }),
                 );
                 return;
             }
-            Ok(_) => {}
-        }
+            Ok((file, _)) => file,
+        };
         let args: &[&str] = if relaunch {
             &["--updated", "/S", "--force-run"]
         } else {
             &["--updated", "/S"]
         };
         let started = installer.start(&update.path, args);
+        drop(held);
         self.log.info(
             "update install",
             json!({ "version": version, "relaunch": relaunch, "started": started }),
