@@ -17,7 +17,7 @@ use ol_model::{
     LauncherInstall, LauncherSessionState, LauncherStatus, LibraryScanResult, RememberedAccount,
     SettingKey, Settings, SwitchPlan,
 };
-use ol_platform_api::{CancelToken, Platform, RiotLocalLaunch};
+use ol_platform_api::{CancelToken, LauncherFolders, Platform, RiotLocalLaunch};
 use ol_store::{Store, StoreError};
 use ol_vault::Vault;
 use serde_json::json;
@@ -39,15 +39,29 @@ pub struct EpicMachine {
     pub program_data: String,
 }
 
-// The two folders where Windows has them when it names none, which is what the Electron app falls back to. Whoever builds the machine puts the real ones in: the environment is read by ol-platform-win, not here.
-impl Default for EpicMachine {
-    fn default() -> Self {
+impl EpicMachine {
+    pub fn in_folders(folders: &LauncherFolders) -> Self {
         Self {
             timing: epic::Timing::default(),
             default_dir: epic::DEFAULT_DIR.to_owned(),
-            local_app_data: r"C:\AppData\Local".to_owned(),
-            program_data: r"C:\ProgramData".to_owned(),
+            local_app_data: folders.local_app_data.clone(),
+            program_data: folders.program_data.clone(),
         }
+    }
+}
+
+// The folders the Electron app falls back to where Windows names none. A run on this PC's launchers never gets them: `Launchers::in_folders` takes the folders Windows names, and the app does not start without them.
+fn guessed_folders() -> LauncherFolders {
+    LauncherFolders {
+        app_data: r"C:\AppData\Roaming".to_owned(),
+        local_app_data: r"C:\AppData\Local".to_owned(),
+        program_data: r"C:\ProgramData".to_owned(),
+    }
+}
+
+impl Default for EpicMachine {
+    fn default() -> Self {
+        Self::in_folders(&guessed_folders())
     }
 }
 
@@ -62,16 +76,21 @@ pub struct BattlenetMachine {
     pub program_data: String,
 }
 
-// As for Epic: the folders where Windows has them when it names none, until whoever builds the machine puts the real ones in.
-impl Default for BattlenetMachine {
-    fn default() -> Self {
+impl BattlenetMachine {
+    pub fn in_folders(folders: &LauncherFolders) -> Self {
         Self {
             timing: battlenet::Timing::default(),
             default_dir: battlenet::DEFAULT_DIR.to_owned(),
-            app_data: r"C:\AppData\Roaming".to_owned(),
-            local_app_data: r"C:\AppData\Local".to_owned(),
-            program_data: r"C:\ProgramData".to_owned(),
+            app_data: folders.app_data.clone(),
+            local_app_data: folders.local_app_data.clone(),
+            program_data: folders.program_data.clone(),
         }
+    }
+}
+
+impl Default for BattlenetMachine {
+    fn default() -> Self {
+        Self::in_folders(&guessed_folders())
     }
 }
 
@@ -103,6 +122,15 @@ impl RiotMachine {
         }
     }
 
+    pub fn in_folders(folders: &LauncherFolders) -> Self {
+        Self::at(
+            riot::Timing::default(),
+            riot::DEFAULT_DIR.to_owned(),
+            folders.local_app_data.clone(),
+            folders.program_data.clone(),
+        )
+    }
+
     // The same machine with a way to the client's own local server.
     pub fn with_local_launch(mut self, channel: Arc<dyn RiotLocalLaunch>) -> Self {
         self.local_launch = Some(channel);
@@ -110,15 +138,9 @@ impl RiotMachine {
     }
 }
 
-// As for Epic: the folders where Windows has them when it names none, until whoever builds the machine puts the real ones in.
 impl Default for RiotMachine {
     fn default() -> Self {
-        Self::at(
-            riot::Timing::default(),
-            riot::DEFAULT_DIR.to_owned(),
-            r"C:\AppData\Local".to_owned(),
-            r"C:\ProgramData".to_owned(),
-        )
+        Self::in_folders(&guessed_folders())
     }
 }
 
@@ -302,15 +324,24 @@ impl Adapter<'_> {
 }
 
 impl Launchers {
+    // With the folders the Electron app falls back to, for a machine whose folders are put in afterwards: the fakes and the tests.
     pub fn on(platform: Platform, vault: Arc<dyn Vault + Send + Sync>) -> Self {
+        Self::in_folders(platform, vault, &guessed_folders())
+    }
+
+    pub fn in_folders(
+        platform: Platform,
+        vault: Arc<dyn Vault + Send + Sync>,
+        folders: &LauncherFolders,
+    ) -> Self {
         Self {
             platform,
             vault,
             steam_timing: Timing::default(),
             steam_default_dir: steam::DEFAULT_DIR.to_owned(),
-            epic: EpicMachine::default(),
-            battlenet: BattlenetMachine::default(),
-            riot: RiotMachine::default(),
+            epic: EpicMachine::in_folders(folders),
+            battlenet: BattlenetMachine::in_folders(folders),
+            riot: RiotMachine::in_folders(folders),
             log: Log::off(),
         }
     }

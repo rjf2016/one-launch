@@ -127,7 +127,7 @@ fn a_start_on_this_pc_keeps_the_database_before_it_makes_the_key() {
     let backend = Backend::start_on_this_pc(
         data_dir.clone(),
         VERSION,
-        ol_api::launchers::on_this_pc(fake.platform.clone()),
+        ol_api::launchers::on_this_pc(fake.platform.clone(), &fake.folders()),
         Box::new(Reversible),
         None,
     )

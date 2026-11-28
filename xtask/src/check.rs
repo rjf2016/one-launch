@@ -5,7 +5,7 @@ use crate::{USAGE, lints, oracle, secrets, tools};
 
 type Step = (&'static str, fn(&Workspace) -> Result<()>);
 
-const TIER_0: [Step; 7] = [
+const TIER_0: [Step; 8] = [
     ("fmt", fmt),
     ("manifests", |workspace| {
         report(lints::manifests::check(workspace)?)
@@ -15,6 +15,10 @@ const TIER_0: [Step; 7] = [
     }),
     ("forbid unsafe", |workspace| {
         report(lints::unsafe_code::check(workspace)?)
+    }),
+    // Clippy reaches only the crates without GPUI; this holds the rule in every crate.
+    ("certificates", |workspace| {
+        report(lints::certificates::check(workspace)?)
     }),
     ("secrets", |_| report(secrets::check(&workspace::files()?)?)),
     ("oracle manifest", |_| {

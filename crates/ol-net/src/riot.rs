@@ -120,8 +120,9 @@ impl RiotLocalLaunch for RiotLoopback {
         }
         let bytes = Zeroizing::new(
             self.files
-                .read_range(request.lockfile_path, 0, LOCKFILE_LIMIT)
-                .map_err(|_| RiotLaunchError::NoLockfile)?,
+                .read_plain_range(request.lockfile_path, 0, LOCKFILE_LIMIT)
+                .map_err(|_| RiotLaunchError::NoLockfile)?
+                .ok_or(RiotLaunchError::LockfileNotPlain)?,
         );
         if bytes.len() as u64 >= LOCKFILE_LIMIT {
             return Err(RiotLaunchError::LockfileShape);
@@ -211,6 +212,7 @@ mod tests {
     #[derive(Default)]
     struct Lockfiles {
         files: HashMap<String, Vec<u8>>,
+        links: Vec<String>,
         asked: Mutex<Vec<String>>,
     }
 
@@ -218,6 +220,15 @@ mod tests {
         fn with(path: &str, bytes: Vec<u8>) -> Arc<Self> {
             Arc::new(Self {
                 files: HashMap::from([(path.to_owned(), bytes)]),
+                ..Self::default()
+            })
+        }
+
+        // A link at the path to a file that holds these bytes: a plain read follows it, as Windows does.
+        fn linked(path: &str, bytes: Vec<u8>) -> Arc<Self> {
+            Arc::new(Self {
+                files: HashMap::from([(path.to_owned(), bytes)]),
+                links: vec![path.to_owned()],
                 ..Self::default()
             })
         }
@@ -266,6 +277,24 @@ mod tests {
                 .saturating_add(usize::try_from(length).unwrap())
                 .min(bytes.len());
             Ok(bytes[from..to].to_vec())
+        }
+
+        fn read_plain_range(
+            &self,
+            path: &str,
+            from: u64,
+            length: u64,
+        ) -> io::Result<Option<Vec<u8>>> {
+            self.ask(format!("read_plain_range {path} {from} {length}"));
+            let bytes = self.file(path)?;
+            if self.links.iter().any(|link| link == path) {
+                return Ok(None);
+            }
+            let from = usize::try_from(from).unwrap().min(bytes.len());
+            let to = from
+                .saturating_add(usize::try_from(length).unwrap())
+                .min(bytes.len());
+            Ok(Some(bytes[from..to].to_vec()))
         }
 
         fn list(&self, folder: &str) -> io::Result<Vec<String>> {
@@ -480,7 +509,7 @@ mod tests {
                 vec![SocketAddr::from(([127, 0, 0, 1], PORT))]
             )]
         );
-        assert_eq!(files.asked(), [format!("read_range {PATH} 0 4096")]);
+        assert_eq!(files.asked(), [format!("read_plain_range {PATH} 0 4096")]);
     }
 
     #[test]
@@ -686,12 +715,25 @@ mod tests {
             let refused = launch(&channel).unwrap_err();
             assert_holds_no_secret(refused);
             assert_eq!(refused, refusal);
-            assert_eq!(files.asked(), [format!("read_range {PATH} 0 4096")]);
+            assert_eq!(files.asked(), [format!("read_plain_range {PATH} 0 4096")]);
             assert!(wire.lock().unwrap().connected.is_empty());
             assert!(wire.lock().unwrap().sent.is_empty());
         }
         let (channel, _) = channel(Lockfiles::with(PATH, padded(4095)), vec![ok()]);
         assert_eq!(launch(&channel), Ok(()));
+    }
+
+    #[test]
+    fn a_lockfile_that_is_a_link_is_not_followed_and_sends_nothing() {
+        let files = Lockfiles::linked(PATH, lockfile(PORT));
+        let (channel, wire) = channel(Arc::clone(&files), vec![ok()]);
+        let refused = launch(&channel).unwrap_err();
+        assert_eq!(refused, RiotLaunchError::LockfileNotPlain);
+        assert_holds_no_secret(refused);
+        assert!(!told(refused).contains(PATH));
+        assert_eq!(files.asked(), [format!("read_plain_range {PATH} 0 4096")]);
+        assert!(wire.lock().unwrap().connected.is_empty());
+        assert!(wire.lock().unwrap().sent.is_empty());
     }
 
     #[test]

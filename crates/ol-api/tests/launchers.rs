@@ -13,7 +13,8 @@ use ol_api::launchers::{
     SteamTiming,
 };
 use ol_api::{ApiError, Backend, StartLaunch};
-use ol_model::{JobState, JobStepStatus, LaunchJob, LauncherId, SettingKey};
+use ol_model::{JobState, JobStepStatus, LaunchJob, LauncherId, SettingKey, Settings};
+use ol_platform_api::LauncherFolders;
 use ol_sim::FakeLaunchers;
 use ol_testkit::vectors::Vectors;
 use ol_testkit::{Scratch, oracle, snapshot};
@@ -211,6 +212,26 @@ fn without_launchers_nothing_is_scanned_and_every_launcher_command_says_so() {
         "NOT_IMPLEMENTED"
     );
     backend.shut_down();
+}
+
+#[test]
+fn the_launchers_on_this_pc_look_in_the_folders_they_are_given_and_in_no_guessed_one() {
+    let fakes = fakes(None);
+    let folders = LauncherFolders {
+        app_data: r"D:\Named\Roaming".to_owned(),
+        local_app_data: r"D:\Named\Local".to_owned(),
+        program_data: r"D:\Named\ProgramData".to_owned(),
+    };
+    let launchers = ol_api::launchers::on_this_pc(fakes.fake.platform.clone(), &folders);
+    let configs = launchers.configs(&Settings::default(), &fakes.scratch.join("data"));
+    assert_eq!(configs.epic.local_app_data, folders.local_app_data);
+    assert_eq!(configs.epic.program_data, folders.program_data);
+    assert_eq!(configs.battlenet.app_data, folders.app_data);
+    assert_eq!(configs.battlenet.local_app_data, folders.local_app_data);
+    assert_eq!(configs.battlenet.program_data, folders.program_data);
+    assert_eq!(configs.riot.local_app_data, folders.local_app_data);
+    assert_eq!(configs.riot.program_data, folders.program_data);
+    fakes.backend.shut_down();
 }
 
 #[test]

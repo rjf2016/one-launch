@@ -648,6 +648,13 @@ fn launch(installed: bool) -> ExitCode {
             return ExitCode::from(2);
         }
     }
+    if let Err(problem) = refuse_without_launcher_folders(&args, installed) {
+        eprintln!("OneLaunch: {problem}");
+        if installed {
+            boxes::refused(Boxes::for_run(&args), &problem);
+        }
+        return ExitCode::from(2);
+    }
     if let Some(vault) = args.doctor {
         return doctor(&args.data_dir, vault);
     }
@@ -852,7 +859,7 @@ fn start_backend(args: &Args, installed: bool, log: &Log) -> anyhow::Result<(Bac
         .start_on_this_pc(
             args.data_dir.clone(),
             VERSION,
-            real_launchers(),
+            real_launchers()?,
             Box::new(Dpapi),
             None,
         )
@@ -862,31 +869,31 @@ fn start_backend(args: &Args, installed: bool, log: &Log) -> anyhow::Result<(Bac
 
 // This PC behind the launchers. The Riot Client's local server is reached through `ol_net::RiotLoopback`, named here and nowhere else outside ol-net: the one launch request its Play button sends, to 127.0.0.1, with the lockfile read through the real file port.
 #[cfg(not(feature = "fake"))]
-fn real_launchers() -> ol_api::launchers::Launchers {
+fn real_launchers() -> anyhow::Result<ol_api::launchers::Launchers> {
     use ol_platform_win::files::WindowsFiles;
     use ol_platform_win::machine;
 
-    let mut launchers = ol_api::launchers::on_this_pc(machine::platform());
+    let mut launchers =
+        ol_api::launchers::on_this_pc(machine::platform(), &machine::launcher_folders()?);
     launchers.riot = std::mem::take(&mut launchers.riot)
         .with_local_launch(Arc::new(ol_net::RiotLoopback::new(Arc::new(WindowsFiles))));
-    let folders = machine::folders();
-    if let Some(app_data) = folders.app_data {
-        launchers.battlenet.app_data = app_data;
+    Ok(launchers)
+}
+
+// Before anything is opened, as when Windows names no roaming folder: a run on this PC's launchers takes their folders from Windows and from nowhere else.
+#[cfg(not(feature = "fake"))]
+fn refuse_without_launcher_folders(args: &Args, installed: bool) -> Result<(), String> {
+    if !reaches_real_launchers(args, installed) {
+        return Ok(());
     }
-    if let Some(local_app_data) = folders.local_app_data {
-        launchers.epic.local_app_data.clone_from(&local_app_data);
-        launchers
-            .battlenet
-            .local_app_data
-            .clone_from(&local_app_data);
-        launchers.riot.local_app_data = local_app_data;
-    }
-    if let Some(program_data) = folders.program_data {
-        launchers.epic.program_data.clone_from(&program_data);
-        launchers.battlenet.program_data.clone_from(&program_data);
-        launchers.riot.program_data = program_data;
-    }
-    launchers
+    ol_platform_win::machine::launcher_folders()
+        .map(drop)
+        .map_err(|unnamed| capitalised(&unnamed.to_string()))
+}
+
+#[cfg(feature = "fake")]
+fn refuse_without_launcher_folders(_: &Args, _: bool) -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(feature = "fake")]

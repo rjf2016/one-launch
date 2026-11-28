@@ -673,7 +673,7 @@ fn a_start_on_this_pc_with_a_key_that_does_not_unwrap_comes_up_with_the_key_lost
         Backend::start_on_this_pc(
             data_dir.clone(),
             VERSION,
-            ol_api::launchers::on_this_pc(fake.platform.clone()),
+            ol_api::launchers::on_this_pc(fake.platform.clone(), &fake.folders()),
             protector,
             None,
         )
@@ -782,7 +782,7 @@ fn a_fault_of_the_key_file_other_than_a_lost_key_still_stops_a_start_on_this_pc(
     let refused = Backend::start_on_this_pc(
         data_dir.clone(),
         VERSION,
-        ol_api::launchers::on_this_pc(fake.platform.clone()),
+        ol_api::launchers::on_this_pc(fake.platform.clone(), &fake.folders()),
         Box::new(Reversible),
         None,
     );
@@ -924,7 +924,7 @@ fn after_a_reset_the_switchs_own_thread_seals_with_the_new_key() {
             datetime!(2026-11-06 16:46:23 UTC),
         )
         .unwrap();
-        let mut launchers = ol_api::launchers::on_this_pc(fake.platform.clone());
+        let mut launchers = ol_api::launchers::on_this_pc(fake.platform.clone(), &fake.folders());
         launchers.epic = EpicMachine {
             timing: EpicTiming::with(&fake.epic_timing),
             default_dir: fake.epic_default_dir.clone(),
@@ -1049,7 +1049,7 @@ fn a_reset_after_the_key_file_went_missing_keeps_what_the_new_key_sealed() {
         Backend::start_on_this_pc(
             data_dir.clone(),
             VERSION,
-            ol_api::launchers::on_this_pc(fake.platform.clone()),
+            ol_api::launchers::on_this_pc(fake.platform.clone(), &fake.folders()),
             Box::new(Reversible),
             None,
         )
@@ -1132,7 +1132,7 @@ fn a_start_on_this_pc_while_windows_wraps_nothing_comes_up_and_makes_the_key_lat
     let backend = Backend::start_on_this_pc(
         data_dir.clone(),
         VERSION,
-        ol_api::launchers::on_this_pc(fake.platform.clone()),
+        ol_api::launchers::on_this_pc(fake.platform.clone(), &fake.folders()),
         Box::new(Down(Arc::clone(&down))),
         None,
     )
@@ -1160,7 +1160,7 @@ fn a_switch_that_needs_the_vault_is_refused_before_the_launcher_is_touched_while
     let data_dir = scratch.join("data");
     let fake = fake_machine(&scratch);
     let start = |protector: Box<dyn DataProtector + Send>| {
-        let mut launchers = ol_api::launchers::on_this_pc(fake.platform.clone());
+        let mut launchers = ol_api::launchers::on_this_pc(fake.platform.clone(), &fake.folders());
         launchers.epic = EpicMachine {
             timing: EpicTiming::with(&fake.epic_timing),
             default_dir: fake.epic_default_dir.clone(),
@@ -1364,7 +1364,7 @@ fn a_switch_whose_saved_sign_in_the_key_does_not_open_is_refused_before_the_laun
     let data_dir = scratch.join("data");
     let fake = fake_machine(&scratch);
     let start = || {
-        let mut launchers = ol_api::launchers::on_this_pc(fake.platform.clone());
+        let mut launchers = ol_api::launchers::on_this_pc(fake.platform.clone(), &fake.folders());
         launchers.epic = EpicMachine {
             timing: EpicTiming::with(&fake.epic_timing),
             default_dir: fake.epic_default_dir.clone(),
