@@ -19,7 +19,7 @@ use ol_model::{
     InstallSource, InstalledGame, LastSignIn, LauncherId, LauncherInstall, LauncherSessionState,
     RememberedAccount, RunningGame, RunningGameSource,
 };
-use ol_platform_api::{CancelToken, Hive, Platform};
+use ol_platform_api::{CancelToken, Hive, Platform, Zeroizing};
 use ol_runtime::{TimingOverrides, wait_until};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -162,7 +162,7 @@ impl CurrentSession {
 #[derive(Clone)]
 pub struct SettingsFile {
     pub path: String,
-    pub text: String,
+    pub text: Zeroizing<String>,
     pub written_at: Option<OffsetDateTime>,
 }
 
@@ -449,7 +449,7 @@ impl<'a> EpicAdapter<'a> {
     }
 
     // The settings file as text, or None when there is none. A file that is not UTF-8 text is refused (see `settings_text`).
-    pub fn read_ini(&self) -> Result<Option<String>, AdapterError> {
+    pub fn read_ini(&self) -> Result<Option<Zeroizing<String>>, AdapterError> {
         Ok(self.read_settings()?.map(|settings| settings.text))
     }
 
@@ -460,16 +460,16 @@ impl<'a> EpicAdapter<'a> {
         if !files.exists(&file) {
             return Ok(None);
         }
-        let bytes = read_launcher_bytes(files, &file, MAX_LAUNCHER_FILE_BYTES).map_err(
-            |error| match error {
+        let bytes = read_launcher_bytes(files, &file, MAX_LAUNCHER_FILE_BYTES)
+            .map(Zeroizing::new)
+            .map_err(|error| match error {
                 AdapterError::LauncherFile { .. } => error,
                 other => AdapterError::LauncherFile {
                     path: file.clone(),
                     message: format!("Could not read {SETTINGS_FILE} ({other})"),
                 },
-            },
-        )?;
-        let text = settings_text(&file, &bytes)?.to_owned();
+            })?;
+        let text = Zeroizing::new(settings_text(&file, &bytes)?.to_owned());
         let written_at = files.modified(&file).ok();
         Ok(Some(SettingsFile {
             path: file,

@@ -107,7 +107,7 @@ pub fn status(store: &Store, vault: VaultAccess<'_>) -> Result<VaultHealth, Stor
     })
 }
 
-// Stores the probe when there is none. One that is there is never written over: a probe that no longer opens is how a lost key shows.
+// Stores the probe when there is none. One that is there is never written over: a probe that no longer opens is how a lost key shows. Beside a sealed value `vault` does not open, the probe stored is one no key opens, so a key made in place of a lost one reads as lost and the reset is offered.
 pub fn ensure_probe(
     store: &Store,
     vault: VaultAccess<'_>,
@@ -119,9 +119,22 @@ pub fn ensure_probe(
     if store.secret(SecretKey::VaultProbe)?.is_some() {
         return Ok(false);
     }
+    if !all_open(store, vault)? {
+        return Ok(mark_reset_pending(store, now)?);
+    }
     let sealed = vault.encrypt(&Secret::new(PROBE_VALUE.to_owned()))?;
     store.put_secret(SecretKey::VaultProbe, &sealed, now)?;
     Ok(true)
+}
+
+fn all_open(store: &Store, vault: &dyn Vault) -> Result<bool, StoreError> {
+    let sealed = store.ciphertexts()?;
+    Ok(sealed
+        .passwords
+        .iter()
+        .chain(&sealed.sessions)
+        .chain(sealed.secrets.iter().map(|(_, value)| value))
+        .all(|value| vault.decrypt(value).is_ok()))
 }
 
 // A reset about to replace the key stores, when there is no probe, one that no key opens: a clear that then fails still reads as "Key lost", at the next start too, instead of the start sealing a new probe beside secrets nothing opens. Answers whether it stored one.

@@ -50,7 +50,7 @@ pub enum Recovered {
 
 // The vault of the Electron app: Chromium's os_crypt. One AES-256 key, wrapped by DPAPI in chromium\Local State, seals every value as "v10", a nonce, the ciphertext and the tag.
 pub struct OsCryptVault {
-    // In a box: moving the vault then moves a pointer, and does not leave a copy of the key behind at every stop. The cipher wipes its own when it is dropped.
+    // Boxed so a move of the vault copies no key schedule; the boxed cipher wipes itself when dropped, but the stack copy `with_key` built before boxing it is not wiped.
     cipher: Box<Aes256Gcm>,
 }
 

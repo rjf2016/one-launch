@@ -1,5 +1,7 @@
 // Just enough of Unreal's GameUserSettings.ini: [Section] headers and key=value lines, with CRLF or LF. A rewrite touches the lines it is asked to and keeps every other byte: line ends, blank lines between sections, the order of the sections and a byte order mark.
 
+use zeroize::{Zeroize, Zeroizing};
+
 use crate::js;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +26,13 @@ pub struct IniLayout {
     pub trailing_newline: bool,
 }
 
+// The lines of GameUserSettings.ini hold the saved sign-in.
+impl Drop for IniLayout {
+    fn drop(&mut self) {
+        self.lines.zeroize();
+    }
+}
+
 pub fn split_ini(text: &str) -> IniLayout {
     let eol = if text.contains("\r\n") {
         Eol::CrLf
@@ -31,7 +40,7 @@ pub fn split_ini(text: &str) -> IniLayout {
         Eol::Lf
     };
     let trailing_newline = text.ends_with('\n');
-    let mut body = text.to_owned();
+    let mut body = Zeroizing::new(text.to_owned());
     if trailing_newline {
         body.pop();
         if body.ends_with('\r') {
@@ -51,9 +60,20 @@ pub fn split_ini(text: &str) -> IniLayout {
 }
 
 pub fn join_ini(layout: &IniLayout) -> String {
-    let mut text = layout.lines.join(layout.eol.as_str());
-    if layout.trailing_newline || layout.lines.is_empty() {
-        text.push_str(layout.eol.as_str());
+    let eol = layout.eol.as_str();
+    let ends = layout.trailing_newline || layout.lines.is_empty();
+    let length = layout.lines.iter().map(String::len).sum::<usize>()
+        + eol.len() * (layout.lines.len().saturating_sub(1) + usize::from(ends));
+    // Sized once, so no growth leaves a copy of the text behind in a freed buffer.
+    let mut text = String::with_capacity(length);
+    for (index, line) in layout.lines.iter().enumerate() {
+        if index > 0 {
+            text.push_str(eol);
+        }
+        text.push_str(line);
+    }
+    if ends {
+        text.push_str(eol);
     }
     text
 }
@@ -116,8 +136,9 @@ pub fn section_names(text: &str) -> Vec<String> {
 
 // The value of a key in the first section of this name, the last line of the key winning. None when the section or the key is not there.
 pub fn read_value(text: &str, section: &str, key: &str) -> Option<String> {
-    let lines = split_ini(text).lines;
-    let found = find_sections(&lines)
+    let layout = split_ini(text);
+    let lines = &layout.lines;
+    let found = find_sections(lines)
         .into_iter()
         .find(|candidate| candidate.name == section)?;
     lines[found.start + 1..found.end]
@@ -138,16 +159,29 @@ pub struct IniChange {
     pub after: Option<String>,
 }
 
+impl Drop for IniChange {
+    fn drop(&mut self) {
+        self.before.zeroize();
+        self.after.zeroize();
+    }
+}
+
 pub struct IniRewrite {
     pub text: String,
     pub changes: Vec<IniChange>,
     pub noop: bool,
 }
 
+impl Drop for IniRewrite {
+    fn drop(&mut self) {
+        self.text.zeroize();
+    }
+}
+
 // Sets (a value) or removes (None) keys of one section, in the order given, and makes the section at the end of the file when it is not there. A key that is there is replaced where it stands; a new one goes after the section's last entry, before its blank lines. The values come back as they are: the caller masks them before anyone sees them.
 pub fn rewrite_section(text: &str, name: &str, entries: &[(&str, Option<&str>)]) -> IniRewrite {
     let layout = split_ini(text);
-    let mut lines = layout.lines.clone();
+    let mut lines = Zeroizing::new(layout.lines.clone());
     let mut changes = Vec::new();
     let found = find_sections(&lines)
         .into_iter()
@@ -185,15 +219,17 @@ pub fn rewrite_section(text: &str, name: &str, entries: &[(&str, Option<&str>)])
                     before: Some(value_at(&lines, index)),
                     after: None,
                 });
-                lines.remove(index);
+                lines.remove(index).zeroize();
                 end -= 1;
             }
             continue;
         };
         let line = format!("{key}={value}");
         if let Some((first, repeats)) = existing.split_first() {
-            let before = value_at(&lines, *first);
-            if before != *value {
+            let mut before = value_at(&lines, *first);
+            if before == *value {
+                before.zeroize();
+            } else {
                 changes.push(IniChange {
                     key: (*key).to_owned(),
                     line: first + 1,
@@ -201,9 +237,9 @@ pub fn rewrite_section(text: &str, name: &str, entries: &[(&str, Option<&str>)])
                     after: Some((*value).to_owned()),
                 });
             }
-            lines[*first] = line;
+            std::mem::replace(&mut lines[*first], line).zeroize();
             for index in repeats.iter().rev() {
-                lines.remove(*index);
+                lines.remove(*index).zeroize();
                 end -= 1;
             }
             continue;
@@ -222,7 +258,11 @@ pub fn rewrite_section(text: &str, name: &str, entries: &[(&str, Option<&str>)])
         });
     }
 
-    let next = join_ini(&IniLayout { lines, ..layout });
+    let next = join_ini(&IniLayout {
+        lines: std::mem::take(&mut *lines),
+        eol: layout.eol,
+        trailing_newline: layout.trailing_newline,
+    });
     IniRewrite {
         noop: next == text,
         text: next,

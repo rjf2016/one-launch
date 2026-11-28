@@ -4,7 +4,7 @@ use ol_model::SwitchChange;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::ini::{IniChange, read_value, rewrite_section};
 use crate::js;
@@ -37,6 +37,13 @@ pub struct EpicSessionOnDisk {
     pub offline_data: Option<String>,
     // SHA-256 of Data, in hex.
     pub fingerprint: Option<String>,
+}
+
+impl Drop for EpicSessionOnDisk {
+    fn drop(&mut self) {
+        self.data.zeroize();
+        self.offline_data.zeroize();
+    }
 }
 
 impl EpicSessionOnDisk {
@@ -72,7 +79,7 @@ pub fn short_fingerprint(fingerprint: Option<&str>) -> &str {
 
 pub fn read_session_from_ini(text: &str) -> EpicSessionOnDisk {
     let trimmed = |section: &str, key: &str| {
-        read_value(text, section, key).map(|value| js::trim(&value).to_owned())
+        read_value(text, section, key).map(|value| js::trim(&Zeroizing::new(value)).to_owned())
     };
     let filled = |value: Option<String>| value.filter(|value| !value.is_empty());
     let enable = trimmed(REMEMBER_ME_SECTION, "Enable");
@@ -90,14 +97,14 @@ pub fn read_session_from_ini(text: &str) -> EpicSessionOnDisk {
 }
 
 pub fn session_blob_from_ini(text: &str) -> Option<EpicSessionBlob> {
-    let session = read_session_from_ini(text);
+    let mut session = read_session_from_ini(text);
     if !session.remembered {
         return None;
     }
     Some(EpicSessionBlob {
-        enable: session.enable.unwrap_or_else(|| "True".to_owned()),
-        data: session.data?,
-        offline: session.offline_data,
+        enable: session.enable.take().unwrap_or_else(|| "True".to_owned()),
+        data: session.data.take()?,
+        offline: session.offline_data.take(),
     })
 }
 
@@ -117,9 +124,12 @@ pub fn serialize_blob(blob: &EpicSessionBlob) -> String {
         "rememberMe": { "enable": blob.enable, "data": blob.data },
         "offline": blob.offline.as_ref().map(|data| json!({ "data": data })),
     });
-    let text = shaped.to_string();
+    let sizes = blob.enable.len() + blob.data.len() + blob.offline.as_ref().map_or(0, String::len);
+    // Sized for the whole text, so no growth leaves a copy of the session behind in a freed buffer.
+    let mut text = Vec::with_capacity(sizes + 128);
+    serde_json::to_writer(&mut text, &shaped).expect("a JSON value writes to memory");
     wipe(&mut shaped);
-    text
+    String::from_utf8(text).expect("serde_json writes UTF-8")
 }
 
 pub fn parse_blob(json: &str) -> Result<EpicSessionBlob, BlobError> {
@@ -188,6 +198,7 @@ fn mask(section: &str, changes: &[IniChange]) -> Vec<SwitchChange> {
         .collect()
 }
 
+// No wipe of its own: callers move `text` out, and the switch wipes it once written.
 pub struct SessionWrite {
     pub text: String,
     pub changes: Vec<SwitchChange>,
@@ -204,7 +215,7 @@ pub fn plan_session_write(text: &str, blob: Option<&EpicSessionBlob>) -> Session
             ("Data", blob.map(|blob| blob.data.as_str())),
         ],
     );
-    let offline = rewrite_section(
+    let mut offline = rewrite_section(
         &remember.text,
         OFFLINE_SECTION,
         &[("Data", blob.and_then(|blob| blob.offline.as_deref()))],
@@ -213,7 +224,7 @@ pub fn plan_session_write(text: &str, blob: Option<&EpicSessionBlob>) -> Session
     changes.extend(mask(OFFLINE_SECTION, &offline.changes));
     SessionWrite {
         noop: offline.text == text,
-        text: offline.text,
+        text: std::mem::take(&mut offline.text),
         changes,
     }
 }

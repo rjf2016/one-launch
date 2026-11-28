@@ -131,3 +131,38 @@ fn a_development_copy_says_that_updates_and_start_with_windows_are_off() {
     );
     assert_eq!(install::build_label(), "Development");
 }
+
+// A first probe beside sealed values the vault does not open is one no key opens, so the vault reads as lost; beside values it opens, or none, it is one that opens.
+#[test]
+fn a_first_probe_beside_values_the_vault_does_not_open_reads_as_lost() {
+    let scratch = Scratch::new("services-vault");
+    let store = store(&scratch);
+    let open = VaultAccess::Open(&FakeVault);
+    store
+        .put_secret(
+            SecretKey::SteamGridDbApiKey,
+            &Ciphertext::new(vec![0xa5]),
+            NOW,
+        )
+        .unwrap();
+    assert!(ensure_probe(&store, open, NOW).unwrap());
+    assert_eq!(
+        status(&store, open).unwrap().state(),
+        EncryptionState::KeyLost
+    );
+    let removed = clear_stored_secrets(&store, &FakeVault, NOW).unwrap();
+    assert_eq!((removed.secrets, removed.kept), (2, 0));
+    assert!(ensure_probe(&store, open, NOW).unwrap());
+    assert_eq!(status(&store, open).unwrap().readable, Some(true));
+
+    let scratch = Scratch::new("services-vault");
+    let store = self::store(&scratch);
+    let sealed = FakeVault
+        .encrypt(&Secret::new("placeholder".to_owned()))
+        .unwrap();
+    store
+        .put_secret(SecretKey::SteamGridDbApiKey, &sealed, NOW)
+        .unwrap();
+    assert!(ensure_probe(&store, open, NOW).unwrap());
+    assert_eq!(status(&store, open).unwrap().readable, Some(true));
+}

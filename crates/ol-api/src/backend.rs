@@ -1763,7 +1763,13 @@ impl Serving {
 
     fn store_probe(&self, store: &Store) {
         match vault_health::ensure_probe(store, self.vault_access(), &self.stamp()) {
-            Ok(true) => self.log.child("vault").info("vault probe stored", ()),
+            Ok(true) => match vault_health::status(store, self.vault_access()).map(|h| h.state()) {
+                Ok(EncryptionState::KeyLost) => self.log.child("vault").warn(
+                    "sealed values do not open with the vault key: a probe no key opens was stored",
+                    (),
+                ),
+                _ => self.log.child("vault").info("vault probe stored", ()),
+            },
             Ok(false) => {}
             Err(error) => self.log.child("vault").warn(
                 "the vault probe could not be stored",

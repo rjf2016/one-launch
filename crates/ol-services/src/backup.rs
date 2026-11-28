@@ -506,7 +506,7 @@ impl<'a> BackupService<'a> {
         let mut files = Vec::new();
         for file in existed {
             check_relative(&file.relative)?;
-            let bytes = fs::read(Self::stored_path(&folder, file))?;
+            let bytes = Zeroizing::new(fs::read(Self::stored_path(&folder, file))?);
             if file
                 .sha256
                 .as_deref()
@@ -515,14 +515,16 @@ impl<'a> BackupService<'a> {
                 return Err(BackupError::Corrupt(file.relative.clone()));
             }
             let bytes = if file.encrypted {
-                let opened = self.vault.decrypt(&Ciphertext::new(bytes))?;
-                STANDARD
-                    .decode(opened.expose())
-                    .map_err(|_| BackupError::Corrupt(file.relative.clone()))?
+                let opened = self.vault.decrypt(&Ciphertext::new(bytes.to_vec()))?;
+                Zeroizing::new(
+                    STANDARD
+                        .decode(opened.expose())
+                        .map_err(|_| BackupError::Corrupt(file.relative.clone()))?,
+                )
             } else {
                 bytes
             };
-            files.push((file.source.clone(), Zeroizing::new(bytes)));
+            files.push((file.source.clone(), bytes));
         }
         Ok(Restorable {
             files,

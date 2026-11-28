@@ -1439,3 +1439,78 @@ fn a_switch_whose_saved_sign_in_the_key_does_not_open_is_refused_before_the_laun
     assert_eq!(acted, Vec::<String>::new());
     backend.shut_down();
 }
+
+// Sealed values and no probe, and the key file gone: the start makes a new key but stores a probe no key opens, so the vault reads as lost and the reset is offered; the reset removes what the old key sealed and keeps what the new one did.
+#[test]
+fn a_start_without_a_probe_beside_values_the_new_key_does_not_open_reads_as_lost() {
+    let scratch = Scratch::new("api-vault");
+    let data_dir = scratch.join("data");
+    let start = || {
+        Backend::start_with_vault_of_data_folder(data_dir.clone(), VERSION, Box::new(Reversible))
+    };
+    let backend = start();
+    let old = block_on(backend.create_account(new_account("user_old", "placeholder-1"))).unwrap();
+    backend.shut_down();
+    delete_probe(&data_dir);
+    fs::remove_dir_all(data_dir.join("chromium")).unwrap();
+
+    let backend = start();
+    let health = block_on(backend.vault_status()).unwrap();
+    assert_eq!(health.state(), EncryptionState::KeyLost);
+    assert!(health.shows_reset());
+    let new = block_on(backend.create_account(new_account("user_new", "placeholder-2"))).unwrap();
+    let removed = block_on(backend.reset_vault()).unwrap().summary().unwrap();
+    assert_eq!(
+        removed,
+        VaultResetSummary {
+            passwords: 1,
+            sessions: 0,
+            secrets: 1,
+            kept: 1,
+        }
+    );
+    assert_eq!(
+        block_on(backend.vault_status()).unwrap().readable,
+        Some(true)
+    );
+    assert!(!block_on(backend.account(&old.id)).unwrap().has_secret);
+    assert!(block_on(backend.account(&new.id)).unwrap().has_secret);
+    backend.shut_down();
+
+    let backend = start();
+    assert_eq!(
+        block_on(backend.vault_status()).unwrap().state(),
+        EncryptionState::Working
+    );
+    backend.shut_down();
+}
+
+// Sealed values that the key at hand opens, and no probe: the start stores a probe that opens, as it does on a folder with nothing sealed.
+#[test]
+fn a_start_without_a_probe_beside_values_the_key_opens_stores_one_that_opens() {
+    let scratch = Scratch::new("api-vault");
+    let data_dir = scratch.join("data");
+    let start = || {
+        Backend::start_with_vault_of_data_folder(data_dir.clone(), VERSION, Box::new(Reversible))
+    };
+    let backend = start();
+    assert_eq!(
+        block_on(backend.vault_status()).unwrap().readable,
+        Some(true)
+    );
+    let account =
+        block_on(backend.create_account(new_account("user_one", "placeholder-1"))).unwrap();
+    backend.shut_down();
+    delete_probe(&data_dir);
+
+    let backend = start();
+    let health = block_on(backend.vault_status()).unwrap();
+    assert_eq!(health.state(), EncryptionState::Working);
+    assert_eq!(health.readable, Some(true));
+    assert!(!health.shows_reset());
+    assert!(block_on(backend.account(&account.id)).unwrap().has_secret);
+    backend.shut_down();
+    let vault = OsCryptVault::open(&data_dir, &Reversible).unwrap();
+    let probe = Ciphertext::new(rows(&data_dir).secrets[SecretKey::VaultProbe.as_str()].clone());
+    assert!(vault.decrypt(&probe).unwrap().expose() == PROBE_VALUE);
+}

@@ -7,6 +7,7 @@ use ol_formats::epic::launcher_log::{LogEvent, SignInOutcome, last_sign_in};
 use ol_formats::epic::manifests::parse_launcher_installed;
 use ol_formats::winpath::{join, normalize_launcher_path, same_path};
 use ol_model::{HealthCheck, HealthStatus, InstallSource, InstalledGame, LauncherInstall};
+use ol_platform_api::Zeroizing;
 
 use super::{EXE, EpicAdapter, LogMark, account_of_section, games_from};
 use crate::AdapterError;
@@ -221,10 +222,10 @@ impl EpicAdapter<'_> {
             };
             let written_at = settings.as_ref().and_then(|settings| settings.written_at);
             let (path, text) = settings.map_or_else(
-                || (path.clone(), String::new()),
+                || (path.clone(), Zeroizing::new(String::new())),
                 |settings| (settings.path, settings.text),
             );
-            let current = self.session_from(Some(&text), written_at, running, last)?;
+            let current = self.session_from(Some(text.as_str()), written_at, running, last)?;
             Ok::<_, AdapterError>((path, text, current))
         })();
         let (path, text, current) = match read {

@@ -23,6 +23,7 @@ use ol_runtime::wait_until;
 use ol_vault::Secret;
 use serde_json::Map;
 use time::OffsetDateTime;
+use zeroize::Zeroizing;
 
 use super::{
     SwitchOptions, SwitchResult, SwitchSink, Thrown, job_steps, log_started, restore_epic,
@@ -353,7 +354,7 @@ impl Switch<'_> {
         Ok(())
     }
 
-    // The stored session is decrypted here and nowhere else, written once, and dropped.
+    // The stored session is decrypted here and nowhere else and written once; the session, each file as read and each text written are wiped when dropped.
     fn write_session(&mut self) -> Result<(), Thrown> {
         self.mark(STEP.file, JobStepStatus::Running, "");
         let paths = self.epic.settings_paths();
@@ -380,6 +381,7 @@ impl Switch<'_> {
         for (age, path) in paths.iter().enumerate() {
             let before = files
                 .read(path)
+                .map(Zeroizing::new)
                 .map_err(|error| Thrown::Failed(error.to_string()))?;
             let text = match settings_text(path, &before) {
                 Ok(text) => text,
@@ -388,11 +390,12 @@ impl Switch<'_> {
                 Err(refused) => return Err(refused.into()),
             };
             let write = plan_session_write(text, blob.as_ref());
+            let next = Zeroizing::new(write.text);
             if write.noop {
                 continue;
             }
             self.modified = true;
-            write_game_user_settings(files, path, &write.text)?;
+            write_game_user_settings(files, path, &next)?;
             written += 1;
         }
         self.written_fingerprint = blob.as_ref().map(|blob| fingerprint_of(&blob.data));
@@ -706,8 +709,9 @@ impl Switch<'_> {
                     return Err(self.wrong_account(&account_id, owner.as_ref()));
                 }
             }
-            let disk = text.as_deref().map(read_session_from_ini);
-            let blob = text.as_deref().and_then(session_blob_from_ini);
+            let text = text.as_deref().map(String::as_str);
+            let disk = text.map(read_session_from_ini);
+            let blob = text.and_then(session_blob_from_ini);
             let remembered = disk.as_ref().filter(|disk| disk.remembered);
             if let (Some(disk), Some(blob)) = (remembered, &blob)
                 && disk.fingerprint != self.written_fingerprint
