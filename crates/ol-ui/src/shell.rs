@@ -182,6 +182,10 @@ fn card_lines(
     }
 }
 
+fn version_label(backend: &Backend) -> SharedString {
+    format!("v{}", backend.app_info().version).into()
+}
+
 fn card_tip(version: &str, running: bool) -> String {
     if running {
         format!(
@@ -244,6 +248,7 @@ pub struct Shell {
     update: Option<UpdateStatus>,
     gate: Rc<RestartGate>,
     card_refusal: Option<SharedString>,
+    version_label: SharedString,
     _page: Option<Subscription>,
     _keys: Subscription,
     _host: Subscription,
@@ -385,6 +390,7 @@ impl Shell {
         );
         Self {
             library,
+            version_label: version_label(&backend),
             backend,
             host,
             page: Page::Library,
@@ -1209,7 +1215,7 @@ impl Shell {
                         .text_size(px(11.))
                         .text_color(color(theme::FAINT))
                         .whitespace_nowrap()
-                        .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                        .child(self.version_label.clone()),
                 )
             })
     }
@@ -1586,6 +1592,16 @@ mod tests {
             card_tip("1.0.0-beta.4", true),
             "One Launch 1.0.0-beta.4 is ready. Restart to install it once the switch has finished."
         );
+    }
+
+    #[test]
+    fn the_sidebar_shows_the_version_the_backend_was_started_with() {
+        let scratch = ol_testkit::Scratch::new("shell-version");
+        let backend = Backend::start(scratch.join("data"), "1.0.0-beta.4");
+        assert_eq!(version_label(&backend), "v1.0.0-beta.4");
+        backend.shut_down();
+        let source = include_str!("shell.rs");
+        assert!(!source.contains(concat!("CARGO_PKG", "_VERSION")));
     }
 
     #[test]

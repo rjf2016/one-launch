@@ -34,8 +34,8 @@ pub mod install {
     pub use ol_services::data_dir_flag::{DATA_DIR_FLAG, DataDirFlagError, data_dir_from_args};
     pub use ol_services::install::{
         DataDirSource, INSTALL_LOCATION_VALUE, INSTALL_REGISTRY_KEY, INSTALLER_GUID, InstallInput,
-        InstallLocation, UNINSTALLER_NAME, UpdateUnavailable, login_item_available,
-        per_user_install, update_availability,
+        InstallLocation, UNINSTALLER_NAME, UpdateUnavailable, declare_installed_build,
+        login_item_available, per_user_install, update_availability,
     };
 }
 

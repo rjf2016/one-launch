@@ -1,11 +1,20 @@
 use std::path::PathBuf;
 
+use ol_api::install::{DATA_DIR_FLAG, DataDirSource, data_dir_from_args};
+
+use crate::boxes::Boxes;
+
 const MOST: usize = 20_000;
 pub const RELAUNCHED: &str = "--relaunched";
+// The installer starts the copy it put in place with this; the Electron app reads nothing from it.
+pub const UPDATED: &str = "--updated";
+const NO_DATA_FOLDER: &str =
+    "Windows did not name the roaming AppData folder, so One Launch cannot find its data folder.";
 
 #[derive(Debug, PartialEq)]
 pub struct Args {
     pub data_dir: PathBuf,
+    pub data_dir_source: DataDirSource,
     pub check: Option<Check>,
     pub doctor: Option<DoctorVault>,
     pub relaunched: bool,
@@ -48,8 +57,68 @@ pub struct CapturePlan {
     pub focus: bool,
 }
 
+// Why a start was refused, and the box that says so, when one does.
+#[derive(Debug, PartialEq)]
+pub struct Refused {
+    pub problem: String,
+    pub shown: Option<Boxes>,
+}
+
+// A development build takes only what it knows and a data folder it is given. An installed build reads --data-dir= as the Electron app does, else runs on the real data folder, and ignores what it does not know: a windowed exe that refused an argument would just not start.
+pub fn for_build(
+    installed: bool,
+    arguments: &[String],
+    real_folder: impl FnOnce() -> Option<PathBuf>,
+) -> Result<Args, Refused> {
+    if !installed {
+        return Args::read(arguments, false).map_err(|problem| Refused {
+            problem,
+            shown: None,
+        });
+    }
+    let mut args = Args::read(arguments, true).map_err(|problem| Refused {
+        problem,
+        shown: None,
+    })?;
+    let refused = |problem: String| Refused {
+        problem,
+        shown: Some(Boxes::for_run(&args)),
+    };
+    (args.data_dir, args.data_dir_source) = match data_dir_from_args(arguments) {
+        Ok(Some(folder)) => (PathBuf::from(folder), DataDirSource::Flag),
+        Ok(None) => match real_folder() {
+            Some(folder) => (folder, DataDirSource::Default),
+            None => return Err(refused(NO_DATA_FOLDER.to_owned())),
+        },
+        Err(error) => return Err(refused(error.to_string())),
+    };
+    Ok(args)
+}
+
+fn takes_a_value(name: &str) -> bool {
+    matches!(
+        name,
+        "--data-dir"
+            | "--capture"
+            | "--capture-size"
+            | "--capture-sweep"
+            | "--capture-row"
+            | "--capture-type"
+            | "--capture-keys"
+    ) || (cfg!(feature = "fake")
+        && matches!(
+            name,
+            "--fake-launchers" | "--fake-scenario" | "--fake-fixtures"
+        ))
+}
+
 impl Args {
+    #[cfg(test)]
     pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Self, String> {
+        Self::read(&arguments.collect::<Vec<_>>(), false)
+    }
+
+    fn read(arguments: &[String], installed: bool) -> Result<Self, String> {
         let (mut data_dir, mut file, mut probe) = (None, None, false);
         let (mut doctor, mut fake_vault) = (false, false);
         let mut plan = CapturePlan::default();
@@ -59,7 +128,10 @@ impl Args {
         let mut start_hidden = false;
         #[cfg(feature = "fake")]
         let (mut fake_folder, mut fake_scenario, mut fake_fixtures) = (None, None, None);
-        for argument in arguments {
+        for argument in arguments.iter().map(String::as_str) {
+            if argument == UPDATED {
+                continue;
+            }
             if argument == "--real-launchers" {
                 if cfg!(feature = "fake") {
                     return Err(
@@ -93,13 +165,25 @@ impl Args {
                 fake_vault = true;
                 continue;
             }
+            if installed && argument.starts_with(DATA_DIR_FLAG) {
+                continue;
+            }
             let Some((name, value)) = argument.split_once('=') else {
+                if installed {
+                    continue;
+                }
                 return Err(if argument == "--data-dir" {
                     "write the data folder as --data-dir=<folder>, in one word".to_owned()
                 } else {
                     format!("unknown argument {argument}")
                 });
             };
+            if !takes_a_value(name) {
+                if installed {
+                    continue;
+                }
+                return Err(format!("unknown argument {name}"));
+            }
             if value.is_empty() {
                 return Err(format!("{name}= needs a value"));
             }
@@ -144,10 +228,15 @@ impl Args {
             }
             steps |= name.starts_with("--capture-");
         }
-        let data_dir = data_dir.ok_or("refusing to start without --data-dir=<folder>")?;
-        if !data_dir.is_absolute() {
-            return Err("--data-dir=<folder> must be an absolute path".to_owned());
-        }
+        let data_dir = if installed {
+            PathBuf::new()
+        } else {
+            let data_dir = data_dir.ok_or("refusing to start without --data-dir=<folder>")?;
+            if !data_dir.is_absolute() {
+                return Err("--data-dir=<folder> must be an absolute path".to_owned());
+            }
+            data_dir
+        };
         if start_hidden && plan.sweep.is_some() {
             return Err(
                 "--capture-sweep does not go with --start-hidden: a window in the tray draws no frames"
@@ -185,6 +274,7 @@ impl Args {
         };
         Ok(Self {
             data_dir,
+            data_dir_source: DataDirSource::Flag,
             check,
             doctor,
             relaunched,

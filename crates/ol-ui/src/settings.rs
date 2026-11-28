@@ -144,6 +144,7 @@ enum Control {
     YesReset,
     CancelReset,
     Toggle(SettingKey),
+    Autostart,
     Pick(Pick),
     RunTest,
     Open(Folder),
@@ -738,6 +739,9 @@ impl SettingsView {
         let loaded = self.settings.is_some();
         match self.tab.get() {
             SettingsTab::General => {
+                if self.autostart.available {
+                    controls.push(Control::Autostart);
+                }
                 controls.extend(toggles(&[SettingKey::WindowCloseToTray]));
                 controls.push(Control::ShowGuide);
                 if self.update_action_works() {
@@ -898,6 +902,7 @@ impl SettingsView {
             Control::GetKey if press => self.get_key(cx),
             Control::RemoveKey if press => self.remove_key(cx),
             Control::Toggle(setting) if press => self.toggle(setting, cx),
+            Control::Autostart if press => self.set_autostart(cx),
             Control::Pick(pick) if press || matches!(key, "down" | "up") => {
                 if press || self.menu.is_none() {
                     self.open_menu(pick, cx);
@@ -1240,12 +1245,18 @@ impl SettingsView {
     }
 
     fn render_general(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let autostart = switch(
-            "autostart",
-            self.autostart.open_at_login,
-            !self.autostart.available,
-            false,
-            cx.listener(|this, _: &ClickEvent, _, cx| this.set_autostart(cx)),
+        let autostart = self.track(
+            Control::Autostart,
+            switch(
+                "autostart",
+                self.autostart.open_at_login,
+                !self.autostart.available,
+                self.ringed_on(Control::Autostart),
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.clicked(Control::Autostart);
+                    this.set_autostart(cx);
+                }),
+            ),
         );
         let general = panel(
             "General",

@@ -1,5 +1,7 @@
 // What Start with Windows and the updater can do for this copy. Both need a per-user copy the installer put in place, running on the default data folder; a copy that has been told nothing is a development copy, and both say so.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use ol_formats::winpath;
 use thiserror::Error;
 
@@ -203,14 +205,33 @@ pub const fn set_autostart(_open_at_login: bool) -> Result<AutostartStatus, Auto
     Err(AutostartError::Unavailable)
 }
 
-// What the Build row says.
-pub const fn build_label() -> &'static str {
-    build_label_of(this_copy())
+static INSTALLED_BUILD: AtomicBool = AtomicBool::new(false);
+
+// The installed build says so once, before the backend starts; nothing turns it back.
+pub fn declare_installed_build() {
+    INSTALLED_BUILD.store(true, Ordering::Relaxed);
 }
 
-pub const fn build_label_of(copy: Result<(), UpdateUnavailable>) -> &'static str {
-    match copy {
-        Err(UpdateUnavailable::Development) => "Development",
-        _ => "Packaged",
+// What the Build row and the log's `starting` line say.
+pub fn build_label() -> &'static str {
+    if INSTALLED_BUILD.load(Ordering::Relaxed) {
+        "Packaged"
+    } else {
+        "Development"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_label, declare_installed_build};
+
+    // nextest runs each test in a process of its own, so the declaration reaches no other test.
+    #[test]
+    fn a_build_is_a_development_one_until_it_declares_itself_installed() {
+        assert_eq!(build_label(), "Development");
+        declare_installed_build();
+        assert_eq!(build_label(), "Packaged");
+        declare_installed_build();
+        assert_eq!(build_label(), "Packaged");
     }
 }

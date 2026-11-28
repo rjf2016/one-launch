@@ -36,12 +36,21 @@ fn a_run_that_hands_in_no_login_item_is_a_development_copy() {
 }
 
 #[test]
+fn a_login_item_that_may_be_switched_does_not_make_the_build_a_packaged_one() {
+    let scratch = Scratch::new("api-autostart-build");
+    let backend = Backend::start(scratch.join("data"), VERSION);
+    let _item = handed(&backend, Ok(()));
+    assert!(backend.autostart_status().available);
+    assert_eq!(backend.app_info().build, "Development");
+    backend.shut_down();
+}
+
+#[test]
 fn an_installed_copy_turns_it_on_and_off_through_the_port_and_logs_each_change() {
     let scratch = Scratch::new("api-autostart-on-off");
     let logger = Logger::for_data_folder(&scratch.join("data"), LogOptions::default());
     let backend = Backend::logging_to(logger.log()).start(scratch.join("data"), VERSION);
     let item = handed(&backend, Ok(()));
-    assert_eq!(backend.app_info().build, "Packaged");
 
     let off = backend.autostart_status();
     assert!(off.available && !off.open_at_login);
@@ -91,12 +100,7 @@ fn a_copy_that_may_not_start_with_windows_never_asks_the_port() {
         assert_eq!(refused.message, UNAVAILABLE, "{reason:?}");
         assert_eq!(item.reads(), 0, "{reason:?}");
         assert!(item.writes().is_empty(), "{reason:?}");
-        let build = if reason == UpdateUnavailable::Development {
-            "Development"
-        } else {
-            "Packaged"
-        };
-        assert_eq!(backend.app_info().build, build, "{reason:?}");
+        assert_eq!(backend.app_info().build, "Development", "{reason:?}");
         backend.shut_down();
     }
 }
@@ -146,6 +150,5 @@ fn the_first_login_item_handed_in_is_the_one_used() {
     assert!(backend.set_autostart(true).unwrap().open_at_login);
     assert_eq!(first.writes(), [true]);
     assert!(second.writes().is_empty() && second.reads() == 0);
-    assert_eq!(backend.app_info().build, "Packaged");
     backend.shut_down();
 }
