@@ -11,6 +11,8 @@ pub const FILE: &str = "THIRD-PARTY-NOTICES.txt";
 const ROOT: &str = "ol-app";
 const TARGET: &str = "x86_64-pc-windows-msvc";
 const LICENCE_PREFIXES: [&str; 5] = ["LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE"];
+const OTHER_DIR: &str = "installer/notices";
+const OTHER_HEADING: &str = "Other software compiled into One Launch";
 
 const HEADER: &str = "One Launch: third-party notices
 
@@ -156,7 +158,26 @@ pub fn generate(metadata: &Metadata, nsis_copying: Option<&str>) -> Result<Strin
             texts: licence_texts(dir, package.license_file.as_deref())?,
         });
     }
-    Ok(render(entries, nsis_copying))
+    let other = other_notices(&workspace::root().join(OTHER_DIR))?;
+    Ok(render(entries, nsis_copying, &other))
+}
+
+fn other_notices(dir: &Path) -> Result<Vec<(String, String)>> {
+    let mut names = BTreeSet::new();
+    for entry in fs::read_dir(dir).with_context(|| format!("could not list {}", dir.display()))? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            names.insert(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| {
+            let bytes =
+                fs::read(dir.join(&name)).with_context(|| format!("could not read {name}"))?;
+            Ok((name, plain(&String::from_utf8_lossy(&bytes))))
+        })
+        .collect()
 }
 
 fn member_names(metadata: &Metadata) -> BTreeSet<String> {
@@ -280,7 +301,11 @@ fn version_key(version: &str) -> Vec<(bool, u64, String)> {
         .collect()
 }
 
-pub fn render(mut entries: Vec<Entry>, nsis_copying: Option<&str>) -> String {
+pub fn render(
+    mut entries: Vec<Entry>,
+    nsis_copying: Option<&str>,
+    other: &[(String, String)],
+) -> String {
     entries.sort_by(|a, b| {
         a.name
             .cmp(&b.name)
@@ -310,6 +335,12 @@ pub fn render(mut entries: Vec<Entry>, nsis_copying: Option<&str>) -> String {
             out.push("The published crate holds no licence file; the licence above is the one its manifest declares.\n".to_owned());
         }
         for (name, text) in &entry.texts {
+            out.push(format!("{name}:\n\n{text}\n"));
+        }
+    }
+    if !other.is_empty() {
+        out.push(format!("{rule}\n{OTHER_HEADING}\n{rule}\n"));
+        for (name, text) in other {
             out.push(format!("{name}:\n\n{text}\n"));
         }
     }
@@ -410,8 +441,8 @@ mod tests {
                 entry("alpha", "0.9.1", &[("COPYING", "a"), ("LICENSE", "b")]),
             ]
         };
-        let text = render(entries(), None);
-        assert_eq!(text, render(entries(), None));
+        let text = render(entries(), None, &[]);
+        assert_eq!(text, render(entries(), None, &[]));
         let rule = "=".repeat(78);
         let alpha_9 = text.find("alpha 0.9.1").unwrap();
         let alpha_10 = text.find("alpha 0.10.0").unwrap();
@@ -426,7 +457,7 @@ mod tests {
         assert!(text.contains("zlib/libpng"));
         assert!(!text.contains("COPYING file of the nsis-3.0.4.1 bundle:"));
         assert!(
-            render(entries(), Some("zlib terms\r\n"))
+            render(entries(), Some("zlib terms\r\n"), &[])
                 .contains("The COPYING file of the nsis-3.0.4.1 bundle:\n\nzlib terms\n")
         );
         assert!(text.ends_with('\n') && !text.contains('\r'));
@@ -454,5 +485,88 @@ mod tests {
             ]
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn other_notices_follow_the_crates_under_one_heading() {
+        let rule = "=".repeat(78);
+        let other = [
+            ("a.txt".to_owned(), "A terms".to_owned()),
+            ("b.txt".to_owned(), "B terms".to_owned()),
+        ];
+        let text = render(vec![entry("zeta", "1.0.0", &[])], None, &other);
+        let zeta = text.find("zeta 1.0.0").unwrap();
+        let heading = text
+            .find(&format!(
+                "{rule}
+{OTHER_HEADING}
+{rule}
+"
+            ))
+            .unwrap();
+        let a = text
+            .find(
+                "a.txt:
+
+A terms
+",
+            )
+            .unwrap();
+        let b = text
+            .find(
+                "b.txt:
+
+B terms
+",
+            )
+            .unwrap();
+        assert!(zeta < heading && heading < a && a < b);
+        assert!(text.ends_with(
+            "B terms
+"
+        ));
+        assert!(!render(vec![entry("zeta", "1.0.0", &[])], None, &[]).contains(OTHER_HEADING));
+    }
+
+    #[test]
+    fn other_notices_are_every_file_of_the_folder_sorted_by_name() {
+        let dir = workspace::root()
+            .join("target")
+            .join("tmp")
+            .join("xtask-other-notices-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(
+            dir.join("zeta.txt"),
+            "Z
+",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("alpha.txt"),
+            "
+A
+",
+        )
+        .unwrap();
+        fs::write(dir.join("sub").join("inner.txt"), "I").unwrap();
+        assert_eq!(
+            other_notices(&dir).unwrap(),
+            [
+                ("alpha.txt".to_owned(), "A".to_owned()),
+                ("zeta.txt".to_owned(), "Z".to_owned()),
+            ]
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_lucide_licence_is_among_the_other_notices() {
+        let other = other_notices(&workspace::root().join(OTHER_DIR)).unwrap();
+        assert!(
+            other
+                .iter()
+                .any(|(name, text)| name == "lucide.txt" && text.starts_with("ISC License"))
+        );
     }
 }

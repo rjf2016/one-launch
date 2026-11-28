@@ -1,4 +1,4 @@
-mod feed;
+pub mod feed;
 mod fetch;
 mod lang;
 mod makensis;

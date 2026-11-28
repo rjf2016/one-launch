@@ -1,0 +1,362 @@
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, anyhow, bail};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use ol_formats::latest_yml::{self, Yaml};
+use ol_services::updates::manifest::{
+    ManifestFile, RefusalReason, ReleaseKey, Verified, canonical_payload, open_held,
+    sha512_of_open, verify_manifest,
+};
+use ol_services::updates::release_keys::RELEASE_KEYS;
+
+use crate::spawn;
+
+pub const SIGN_USAGE: &str = "usage: cargo xtask sign-manifest --installer <setup.exe> --manifest <latest.yml> --key <primary key file> [--openssl <path>]";
+pub const VERIFY_USAGE: &str =
+    "usage: cargo xtask verify-manifest --installer <setup.exe> --manifest <latest.yml>";
+const SIGNED_NAME: &str = "latest.signed.yml";
+const MISMATCH: &str =
+    "latest.yml does not describe this installer: rebuild the release; do not sign it";
+const NO_OPENSSL: &str = "openssl was not found: name it with --openssl <path to openssl.exe>; Git for Windows ships one under its usr\\bin";
+
+pub fn sign_command(args: &[String]) -> Result<()> {
+    let options = options(
+        args,
+        &["--installer", "--manifest", "--key"],
+        &["--openssl"],
+        SIGN_USAGE,
+    )?;
+    let openssl = PathBuf::from(options.get("--openssl").map_or("openssl", String::as_str));
+    let key = PathBuf::from(&options["--key"]);
+    let signed = sign_manifest(
+        Path::new(&options["--installer"]),
+        Path::new(&options["--manifest"]),
+        RELEASE_KEYS,
+        |payload| openssl_sign(&openssl, &key, payload),
+    )?;
+    println!(
+        "signed by key {}: wrote {}",
+        signed.verified.key_id,
+        signed.path.display()
+    );
+    Ok(())
+}
+
+pub fn verify_command(args: &[String]) -> Result<()> {
+    let options = options(args, &["--installer", "--manifest"], &[], VERIFY_USAGE)?;
+    let verified = verify(
+        Path::new(&options["--installer"]),
+        Path::new(&options["--manifest"]),
+        RELEASE_KEYS,
+    )?;
+    println!("ok: {} signed by {}", verified.version, verified.key_id);
+    Ok(())
+}
+
+fn options(
+    args: &[String],
+    required: &[&str],
+    optional: &[&str],
+    usage: &str,
+) -> Result<BTreeMap<String, String>> {
+    let mut found = BTreeMap::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let (name, value) = match arg.split_once('=') {
+            Some((name, value)) => (name, value.to_owned()),
+            None => (
+                arg.as_str(),
+                rest.next().with_context(|| usage.to_owned())?.clone(),
+            ),
+        };
+        let known = required.contains(&name) || optional.contains(&name);
+        if !known || value.is_empty() || found.insert(name.to_owned(), value).is_some() {
+            bail!("{usage}");
+        }
+    }
+    if required.iter().any(|name| !found.contains_key(*name)) {
+        bail!("{usage}");
+    }
+    Ok(found)
+}
+
+#[derive(Debug)]
+pub struct Unsigned {
+    pub text: String,
+    pub version: String,
+    pub file: ManifestFile,
+}
+
+#[derive(Debug)]
+pub struct Signed {
+    pub path: PathBuf,
+    pub verified: Verified,
+}
+
+pub fn sign_manifest(
+    installer: &Path,
+    manifest: &Path,
+    keys: &[ReleaseKey<'_>],
+    sign: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+) -> Result<Signed> {
+    let out = output_path(manifest)?;
+    let measured = measure(installer)?;
+    let unsigned = prepare(read_text(manifest)?, &measured, keys)?;
+    println!("About to sign:");
+    println!("  Version  {}", unsigned.version);
+    println!("  File     {}", unsigned.file.url);
+    println!("  Size     {} bytes", unsigned.file.size);
+    println!(
+        "  SHA-512  {}...",
+        unsigned.file.sha512.get(..24).unwrap_or_default()
+    );
+    let signature = sign(canonical_payload(&unsigned.version, &unsigned.file).as_bytes())?;
+    let (text, verified) = attribute(&unsigned.text, &signature, keys)?;
+    fs::write(&out, &text).with_context(|| format!("could not write {}", out.display()))?;
+    let again = verify_text(&read_text(&out)?, keys)?;
+    if again != verified || again.file != measured {
+        bail!(
+            "{} does not read back as what was signed; do not upload it",
+            out.display()
+        );
+    }
+    Ok(Signed {
+        path: out,
+        verified,
+    })
+}
+
+pub fn verify(installer: &Path, manifest: &Path, keys: &[ReleaseKey<'_>]) -> Result<Verified> {
+    let verified = verify_text(&read_text(manifest)?, keys)?;
+    let measured = measure(installer)?;
+    named_for(&verified.version, &measured)?;
+    if verified.file != measured {
+        bail!("latest.yml does not describe this installer: its name, size or SHA-512 differ");
+    }
+    Ok(verified)
+}
+
+pub fn output_path(manifest: &Path) -> Result<PathBuf> {
+    let named = manifest
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(SIGNED_NAME));
+    if named {
+        bail!(
+            "the manifest to sign is named {SIGNED_NAME}, which is where the signed copy goes; give the unsigned latest.yml"
+        );
+    }
+    let dir = manifest
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let out = dir.join(SIGNED_NAME);
+    if let (Ok(a), Ok(b)) = (fs::canonicalize(manifest), fs::canonicalize(&out))
+        && a == b
+    {
+        bail!(
+            "{} is the manifest itself; nothing was written",
+            out.display()
+        );
+    }
+    Ok(out)
+}
+
+pub fn measure(installer: &Path) -> Result<ManifestFile> {
+    let url = installer
+        .file_name()
+        .and_then(|name| name.to_str())
+        .with_context(|| format!("{} has no plain file name", installer.display()))?
+        .to_owned();
+    let mut file =
+        open_held(installer).with_context(|| format!("could not open {}", installer.display()))?;
+    let size = file.metadata()?.len();
+    let sha512 = sha512_of_open(&mut file)
+        .with_context(|| format!("could not read {}", installer.display()))?;
+    Ok(ManifestFile { url, sha512, size })
+}
+
+fn read_text(path: &Path) -> Result<String> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| {
+            file.take(latest_yml::MAX_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .with_context(|| format!("could not read {}", path.display()))?;
+    String::from_utf8(bytes).with_context(|| format!("{} is not UTF-8 text", path.display()))
+}
+
+fn parse(text: &str) -> Result<Yaml> {
+    latest_yml::read(text.as_bytes()).map_err(|error| anyhow!("latest.yml does not read: {error}"))
+}
+
+pub fn prepare(text: String, measured: &ManifestFile, keys: &[ReleaseKey<'_>]) -> Result<Unsigned> {
+    let yaml = parse(&text)?;
+    if yaml.get("signature").is_some() || yaml.get("keyId").is_some() {
+        bail!("latest.yml is already signed; a signed manifest is never signed again");
+    }
+    let entry = match yaml.get("files") {
+        Some(Yaml::List(files)) if files.len() == 1 => &files[0],
+        _ => bail!("latest.yml must list exactly one file"),
+    };
+    match verify_manifest(&yaml, keys) {
+        Err(refusal) if refusal.reason == RefusalReason::Unsigned => {}
+        Err(refusal) => bail!(
+            "the app would refuse this latest.yml ({}): {}",
+            refusal.reason.as_str(),
+            refusal.detail
+        ),
+        Ok(_) => bail!("latest.yml is already signed; a signed manifest is never signed again"),
+    }
+    let text_of = |value: Option<&Yaml>| match value {
+        Some(Yaml::Text(text)) => Ok(text.clone()),
+        _ => Err(anyhow!("latest.yml lacks a field the app's check needs")),
+    };
+    let version = text_of(yaml.get("version"))?;
+    let size = match entry.get("size") {
+        Some(Yaml::Number(written)) => written.parse::<u64>()?,
+        _ => bail!("latest.yml lacks a field the app's check needs"),
+    };
+    let file = ManifestFile {
+        url: text_of(entry.get("url"))?,
+        sha512: text_of(entry.get("sha512"))?,
+        size,
+    };
+    named_for(&version, measured)?;
+    if file != *measured {
+        bail!("{MISMATCH}");
+    }
+    Ok(Unsigned {
+        text,
+        version,
+        file,
+    })
+}
+
+fn named_for(version: &str, measured: &ManifestFile) -> Result<()> {
+    let expected = format!("OneLaunch-{version}-setup.exe");
+    if measured.url != expected {
+        bail!(
+            "latest.yml is for version {version}, but the installer is {}, not {expected}",
+            measured.url
+        );
+    }
+    Ok(())
+}
+
+pub fn signed_text(text: &str, signature: &str, key_id: &str) -> String {
+    let newline = if text.ends_with('\n') { "" } else { "\n" };
+    format!("{text}{newline}signature: '{signature}'\nkeyId: '{key_id}'\n")
+}
+
+pub fn attribute(
+    text: &str,
+    signature: &[u8],
+    keys: &[ReleaseKey<'_>],
+) -> Result<(String, Verified)> {
+    if signature.len() != 64 {
+        bail!(
+            "the signature is {} bytes, not the 64 of an Ed25519 signature; nothing was written",
+            signature.len()
+        );
+    }
+    let encoded = STANDARD.encode(signature);
+    for key in keys {
+        let candidate = signed_text(text, &encoded, key.id);
+        if let Ok(verified) = verify_text(&candidate, keys) {
+            return Ok((candidate, verified));
+        }
+    }
+    bail!("the signature was not made by a key this app trusts; nothing was written")
+}
+
+pub fn verify_text(text: &str, keys: &[ReleaseKey<'_>]) -> Result<Verified> {
+    verify_manifest(&parse(text)?, keys).map_err(|refusal| {
+        anyhow!(
+            "latest.yml is refused ({}): {}",
+            refusal.reason.as_str(),
+            refusal.detail
+        )
+    })
+}
+
+pub fn openssl_major(version: &str) -> Option<u32> {
+    version
+        .trim()
+        .strip_prefix("OpenSSL ")?
+        .split('.')
+        .next()?
+        .parse()
+        .ok()
+}
+
+pub fn openssl_3(openssl: &Path) -> Result<()> {
+    let output = spawn::command(openssl)
+        .arg("version")
+        .output()
+        .map_err(|_| anyhow!("{NO_OPENSSL}"))?;
+    let version = String::from_utf8_lossy(&output.stdout);
+    match openssl_major(&version) {
+        Some(major) if major >= 3 && output.status.success() => Ok(()),
+        _ => bail!(
+            "{} is `{}`; signing an Ed25519 key needs OpenSSL 3.0 or newer (a recent Git for Windows ships one under its usr\\bin)",
+            openssl.display(),
+            version.trim()
+        ),
+    }
+}
+
+pub fn openssl_sign(openssl: &Path, key: &Path, payload: &[u8]) -> Result<Vec<u8>> {
+    openssl_3(openssl)?;
+    let scratch = Scratch::new()?;
+    let payload_path = scratch.0.join("payload");
+    let signature_path = scratch.0.join("signature");
+    fs::write(&payload_path, payload)?;
+    println!("openssl asks for the key's passphrase now.");
+    let status = spawn::command(openssl)
+        .args(["pkeyutl", "-sign", "-inkey"])
+        .arg(key)
+        .arg("-rawin")
+        .arg("-in")
+        .arg(&payload_path)
+        .arg("-out")
+        .arg(&signature_path)
+        .status()
+        .map_err(|_| anyhow!("{NO_OPENSSL}"))?;
+    if !status.success() {
+        bail!(
+            "openssl could not sign ({status}): a wrong passphrase, or not an Ed25519 key file; nothing was written"
+        );
+    }
+    fs::read(&signature_path).context("openssl wrote no signature; nothing was written")
+}
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Self> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let dir =
+            std::env::temp_dir().join(format!("onelaunch-sign-{}-{nanos}", std::process::id()));
+        fs::create_dir(&dir)
+            .with_context(|| format!("could not make a scratch folder at {}", dir.display()))?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests;

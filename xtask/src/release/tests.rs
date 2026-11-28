@@ -1,0 +1,472 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use ed25519_dalek::{Signer, SigningKey};
+use ol_services::updates::manifest::{key_id_of, sha512_of_file};
+
+use super::*;
+use crate::installer::feed;
+use crate::workspace;
+
+const SPKI_PREFIX: [u8; 12] = [
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+];
+const FIXTURE_NAME: &str = "OneLaunch-1.0.0-beta.4-setup.exe";
+
+struct TestKey {
+    signing: SigningKey,
+    id: String,
+    spki: String,
+}
+
+impl TestKey {
+    fn new(seed: u8) -> Self {
+        let signing = SigningKey::from_bytes(&[seed; 32]);
+        let mut der = SPKI_PREFIX.to_vec();
+        der.extend_from_slice(signing.verifying_key().as_bytes());
+        Self {
+            id: key_id_of(&der),
+            spki: STANDARD.encode(&der),
+            signing,
+        }
+    }
+
+    fn release_key(&self) -> ReleaseKey<'_> {
+        ReleaseKey {
+            id: &self.id,
+            spki: &self.spki,
+        }
+    }
+
+    fn sign(&self, payload: &[u8]) -> Vec<u8> {
+        self.signing.sign(payload).to_bytes().to_vec()
+    }
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = workspace::root()
+        .join("target")
+        .join("tmp")
+        .join(format!("xtask-release-{name}"));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn fixture(name: &str) -> String {
+    workspace::read(&format!("oracle/fixtures/updates/{name}")).unwrap()
+}
+
+fn field(text: &str, name: &str) -> String {
+    text.lines()
+        .find_map(|line| line.strip_prefix(name))
+        .unwrap()
+        .trim_matches('\'')
+        .to_owned()
+}
+
+fn fixture_file() -> ManifestFile {
+    ManifestFile {
+        url: FIXTURE_NAME.to_owned(),
+        sha512: field(&fixture("latest-unsigned.yml"), "sha512: "),
+        size: 50,
+    }
+}
+
+fn prepared(text: &str, measured: &ManifestFile) -> Result<Unsigned> {
+    let key = TestKey::new(1);
+    prepare(text.to_owned(), measured, &[key.release_key()])
+}
+
+fn refusal(result: Result<impl std::fmt::Debug>) -> String {
+    format!("{:#}", result.unwrap_err())
+}
+
+fn release(dir: &Path, version: &str) -> (PathBuf, PathBuf) {
+    let name = format!("OneLaunch-{version}-setup.exe");
+    let installer = dir.join(&name);
+    fs::write(&installer, format!("the installer of {version}")).unwrap();
+    let sha512 = sha512_of_file(&installer).unwrap();
+    let size = fs::metadata(&installer).unwrap().len();
+    let manifest = dir.join("latest.yml");
+    fs::write(
+        &manifest,
+        feed::latest_yml(version, &name, &sha512, size, "2026-11-28T00:00:00.000Z"),
+    )
+    .unwrap();
+    (installer, manifest)
+}
+
+#[test]
+fn the_unsigned_fixture_describes_its_installer() {
+    let unsigned = prepared(&fixture("latest-unsigned.yml"), &fixture_file()).unwrap();
+    assert_eq!(unsigned.version, "1.0.0-beta.4");
+    assert_eq!(unsigned.file, fixture_file());
+    assert_eq!(unsigned.text, fixture("latest-unsigned.yml"));
+}
+
+#[test]
+fn a_manifest_already_signed_is_refused() {
+    let already = "latest.yml is already signed; a signed manifest is never signed again";
+    assert_eq!(
+        refusal(prepared(&fixture("latest.yml"), &fixture_file())),
+        already
+    );
+    let only_key = format!("{}keyId: 'placeholder'\n", fixture("latest-unsigned.yml"));
+    assert_eq!(refusal(prepared(&only_key, &fixture_file())), already);
+    let only_signature = format!(
+        "{}signature: 'placeholder'\n",
+        fixture("latest-unsigned.yml")
+    );
+    assert_eq!(refusal(prepared(&only_signature, &fixture_file())), already);
+}
+
+#[test]
+fn a_manifest_that_does_not_list_exactly_one_file_is_refused() {
+    let unsigned = fixture("latest-unsigned.yml");
+    let sha512 = field(&unsigned, "sha512: ");
+    let two = unsigned.replace(
+        "files:\n",
+        &format!("files:\n  - url: Other-setup.exe\n    sha512: {sha512}\n    size: 7\n"),
+    );
+    let none = unsigned
+        .lines()
+        .filter(|line| !line.starts_with(' '))
+        .map(|line| {
+            if line == "files:" {
+                "files: []\n".to_owned()
+            } else {
+                format!("{line}\n")
+            }
+        })
+        .collect::<String>();
+    for text in [two, none] {
+        assert_eq!(
+            refusal(prepared(&text, &fixture_file())),
+            "latest.yml must list exactly one file"
+        );
+    }
+}
+
+#[test]
+fn a_version_that_is_not_the_installers_is_refused() {
+    let measured = ManifestFile {
+        url: "OneLaunch-1.0.0-beta.5-setup.exe".to_owned(),
+        ..fixture_file()
+    };
+    assert_eq!(
+        refusal(prepared(&fixture("latest-unsigned.yml"), &measured)),
+        "latest.yml is for version 1.0.0-beta.4, but the installer is OneLaunch-1.0.0-beta.5-setup.exe, not OneLaunch-1.0.0-beta.4-setup.exe"
+    );
+}
+
+#[test]
+fn an_installer_the_manifest_does_not_describe_is_refused() {
+    let unsigned = fixture("latest-unsigned.yml");
+    let other_name = unsigned.replace(
+        "  - url: OneLaunch-1.0.0-beta.4-setup.exe",
+        "  - url: OneLaunch-1.0.0-beta.5-setup.exe",
+    );
+    let larger = ManifestFile {
+        size: 51,
+        ..fixture_file()
+    };
+    let other_hash = ManifestFile {
+        sha512: STANDARD.encode([7_u8; 64]),
+        ..fixture_file()
+    };
+    for (text, measured) in [
+        (other_name.as_str(), fixture_file()),
+        (unsigned.as_str(), larger),
+        (unsigned.as_str(), other_hash),
+    ] {
+        assert_eq!(refusal(prepared(text, &measured)), MISMATCH);
+    }
+}
+
+#[test]
+fn what_the_app_would_refuse_is_refused_before_signing() {
+    let unsigned = fixture("latest-unsigned.yml");
+    let web = format!("{unsigned}packages:\n  x64: placeholder\n");
+    assert_eq!(
+        refusal(prepared(&web, &fixture_file())),
+        "the app would refuse this latest.yml (unsupported): the release uses a web installer"
+    );
+    assert_eq!(
+        refusal(prepare(unsigned, &fixture_file(), &[])),
+        "the app would refuse this latest.yml (no-keys): this build trusts no release key"
+    );
+    assert!(
+        refusal(prepared("version: [1\n", &fixture_file()))
+            .starts_with("latest.yml does not read: ")
+    );
+}
+
+#[test]
+fn the_signed_text_is_the_unsigned_fixture_plus_two_lines() {
+    let signed = fixture("latest.yml");
+    let text = signed_text(
+        &fixture("latest-unsigned.yml"),
+        &field(&signed, "signature: "),
+        &field(&signed, "keyId: "),
+    );
+    assert_eq!(text, signed);
+    let keys: serde_json::Value = serde_json::from_str(&fixture("README-keys.json")).unwrap();
+    let throwaway = ReleaseKey {
+        id: keys["keyId"].as_str().unwrap(),
+        spki: keys["throwawayPublicKeySpkiBase64"].as_str().unwrap(),
+    };
+    let verified = verify_text(&text, &[throwaway]).unwrap();
+    assert_eq!(verified.file, fixture_file());
+    assert_eq!(
+        signed_text("version: 1.0.0", "S", "K"),
+        "version: 1.0.0\nsignature: 'S'\nkeyId: 'K'\n"
+    );
+}
+
+#[test]
+fn the_signature_is_put_down_to_the_trusted_key_that_made_it() {
+    let (a, b) = (TestKey::new(1), TestKey::new(2));
+    let trusted = [a.release_key(), b.release_key()];
+    let unsigned = fixture("latest-unsigned.yml");
+    let payload = canonical_payload("1.0.0-beta.4", &fixture_file());
+    for key in [&a, &b] {
+        let (text, verified) =
+            attribute(&unsigned, &key.sign(payload.as_bytes()), &trusted).unwrap();
+        assert_eq!(verified.key_id, key.id);
+        assert!(text.starts_with(&unsigned));
+        assert!(text.ends_with(&format!("keyId: '{}'\n", key.id)));
+    }
+}
+
+#[test]
+fn a_signature_by_a_key_the_app_does_not_trust_is_refused() {
+    let (a, b, c) = (TestKey::new(1), TestKey::new(2), TestKey::new(3));
+    let trusted = [a.release_key(), b.release_key()];
+    let unsigned = fixture("latest-unsigned.yml");
+    let payload = canonical_payload("1.0.0-beta.4", &fixture_file());
+    assert_eq!(
+        refusal(attribute(&unsigned, &c.sign(payload.as_bytes()), &trusted)),
+        "the signature was not made by a key this app trusts; nothing was written"
+    );
+    let mut short = a.sign(payload.as_bytes());
+    short.pop();
+    assert!(
+        refusal(attribute(&unsigned, &short, &trusted)).starts_with("the signature is 63 bytes")
+    );
+}
+
+#[test]
+fn the_signed_copy_goes_beside_the_input_and_never_over_it() {
+    let dir = scratch("output");
+    assert_eq!(
+        output_path(&dir.join("latest.yml")).unwrap(),
+        dir.join("latest.signed.yml")
+    );
+    assert_eq!(
+        output_path(Path::new("latest.yml")).unwrap(),
+        Path::new(".").join("latest.signed.yml")
+    );
+    for name in ["latest.signed.yml", "LATEST.SIGNED.YML"] {
+        assert!(refusal(output_path(&dir.join(name))).starts_with("the manifest to sign is named"));
+    }
+
+    let key = TestKey::new(1);
+    let (installer, manifest) = release(&dir, "1.2.3");
+    let before = fs::read(&manifest).unwrap();
+    let signed = sign_manifest(&installer, &manifest, &[key.release_key()], |payload| {
+        Ok(key.sign(payload))
+    })
+    .unwrap();
+    assert_eq!(signed.path, dir.join("latest.signed.yml"));
+    assert_eq!(fs::read(&manifest).unwrap(), before);
+    assert_eq!(
+        fs::read_to_string(&signed.path).unwrap(),
+        signed_text(
+            &String::from_utf8(before).unwrap(),
+            &STANDARD.encode(
+                key.sign(canonical_payload("1.2.3", &measure(&installer).unwrap()).as_bytes())
+            ),
+            &key.id
+        )
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_refused_signature_writes_nothing() {
+    let dir = scratch("refused");
+    let (trusted, stranger) = (TestKey::new(1), TestKey::new(3));
+    let (installer, manifest) = release(&dir, "1.2.3");
+    let result = sign_manifest(&installer, &manifest, &[trusted.release_key()], |payload| {
+        Ok(stranger.sign(payload))
+    });
+    assert!(refusal(result).starts_with("the signature was not made by a key this app trusts"));
+    assert!(!dir.join("latest.signed.yml").exists());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn verify_accepts_what_sign_wrote_and_refuses_one_changed_byte() {
+    let dir = scratch("verify");
+    let (other, key) = (TestKey::new(1), TestKey::new(2));
+    let trusted = [other.release_key(), key.release_key()];
+    let (installer, manifest) = release(&dir, "1.2.3");
+    let signed = sign_manifest(&installer, &manifest, &trusted, |payload| {
+        Ok(key.sign(payload))
+    })
+    .unwrap();
+    let verified = verify(&installer, &signed.path, &trusted).unwrap();
+    assert_eq!(
+        (verified.version.as_str(), verified.key_id.as_str()),
+        ("1.2.3", key.id.as_str())
+    );
+
+    let original = fs::read(&installer).unwrap();
+    let mut changed = original.clone();
+    changed[0] ^= 1;
+    fs::write(&installer, &changed).unwrap();
+    assert_eq!(
+        refusal(verify(&installer, &signed.path, &trusted)),
+        "latest.yml does not describe this installer: its name, size or SHA-512 differ"
+    );
+    fs::write(&installer, &original).unwrap();
+
+    let text = fs::read_to_string(&signed.path).unwrap();
+    let signature = field(&text, "signature: ");
+    let flipped = if signature.starts_with('A') { "B" } else { "A" };
+    let edits = [
+        text.replacen("version: 1.2.3\n", "version: 1.2.4\n", 1),
+        text.replacen(&signature, &format!("{flipped}{}", &signature[1..]), 1),
+    ];
+    for edited in edits {
+        assert_ne!(edited, text);
+        let path = dir.join("edited.yml");
+        fs::write(&path, edited).unwrap();
+        assert_eq!(
+            refusal(verify(&installer, &path, &trusted)),
+            "latest.yml is refused (bad-signature): the release signature does not match"
+        );
+    }
+    assert_eq!(
+        refusal(verify(&installer, &manifest, &trusted)),
+        "latest.yml is refused (unsigned): the release is not signed"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn openssl_below_3_does_not_count() {
+    assert_eq!(openssl_major("OpenSSL 1.1.1p  21 Jun 2022\n"), Some(1));
+    assert_eq!(
+        openssl_major("OpenSSL 3.2.1 30 Jan 2024 (Library: OpenSSL 3.2.1 30 Jan 2024)"),
+        Some(3)
+    );
+    assert_eq!(openssl_major("LibreSSL 3.8.2"), None);
+    assert_eq!(openssl_major(""), None);
+}
+
+#[test]
+fn a_missing_openssl_is_named_plainly() {
+    let missing = scratch("no-openssl").join("openssl.exe");
+    assert_eq!(refusal(openssl_3(&missing)), NO_OPENSSL);
+    assert_eq!(
+        refusal(openssl_sign(&missing, Path::new("unused"), b"payload")),
+        NO_OPENSSL
+    );
+}
+
+#[test]
+fn options_take_both_spellings_and_refuse_the_rest() {
+    let args =
+        |list: &[&str]| -> Vec<String> { list.iter().map(|arg| (*arg).to_owned()).collect() };
+    let found = options(
+        &args(&["--installer", "a.exe", "--manifest=b.yml"]),
+        &["--installer", "--manifest"],
+        &["--openssl"],
+        VERIFY_USAGE,
+    )
+    .unwrap();
+    assert_eq!(found["--installer"], "a.exe");
+    assert_eq!(found["--manifest"], "b.yml");
+    assert!(!found.contains_key("--openssl"));
+    for bad in [
+        &["--installer", "a.exe"][..],
+        &[
+            "--installer",
+            "a.exe",
+            "--manifest",
+            "b.yml",
+            "--installer",
+            "c.exe",
+        ],
+        &[
+            "--installer",
+            "a.exe",
+            "--manifest",
+            "b.yml",
+            "--other",
+            "x",
+        ],
+        &["--installer", "a.exe", "--manifest"],
+        &["--installer=", "--manifest", "b.yml"],
+    ] {
+        let result = options(
+            &args(bad),
+            &["--installer", "--manifest"],
+            &[],
+            VERIFY_USAGE,
+        );
+        assert_eq!(refusal(result), VERIFY_USAGE);
+    }
+}
+
+#[test]
+fn a_real_openssl_signs_what_the_app_accepts() {
+    let openssl = Path::new("openssl");
+    if let Err(error) = openssl_3(openssl) {
+        println!("{error:#}: the end-to-end signing test did not run");
+        return;
+    }
+    let dir = scratch("openssl");
+    let key = dir.join("test-signing.key");
+    let public = dir.join("test-signing-public.der");
+    spawn::checked(
+        spawn::command(openssl)
+            .args(["genpkey", "-algorithm", "ed25519", "-out"])
+            .arg(&key),
+        "openssl genpkey",
+    )
+    .unwrap();
+    spawn::checked(
+        spawn::command(openssl)
+            .args(["pkey", "-in"])
+            .arg(&key)
+            .args(["-pubout", "-outform", "DER", "-out"])
+            .arg(&public),
+        "openssl pkey",
+    )
+    .unwrap();
+    let der = fs::read(&public).unwrap();
+    let (id, spki) = (key_id_of(&der), STANDARD.encode(&der));
+    let other = TestKey::new(1);
+    let trusted = [
+        other.release_key(),
+        ReleaseKey {
+            id: &id,
+            spki: &spki,
+        },
+    ];
+    let (installer, manifest) = release(&dir, "1.2.3");
+    let signed = sign_manifest(&installer, &manifest, &trusted, |payload| {
+        openssl_sign(openssl, &key, payload)
+    })
+    .unwrap();
+    assert_eq!(
+        verify(&installer, &signed.path, &trusted).unwrap().key_id,
+        id
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}

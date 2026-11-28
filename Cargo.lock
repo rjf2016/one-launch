@@ -7653,6 +7653,9 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "ed25519-dalek",
+ "ol-formats",
+ "ol-services",
  "regex",
  "serde",
  "serde_json",
