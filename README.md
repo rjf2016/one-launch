@@ -1,6 +1,6 @@
 # One Launch (Rust)
 
-The Rust + GPUI rewrite of [One Launch](https://github.com/rjf2016/one-launch): launch any game, from any launcher, on any account. Windows only.
+The Rust + GPUI rewrite of [One Launch](https://github.com/rjf2016/one-launch-electron): launch any game, from any launcher, on any account. Windows only.
 
 The repo holds the plan, the behavioural spec, the seed of the oracle (reference data captured from the Electron app) and the Cargo workspace, whose crates are empty until their tickets land. `cargo xtask check` runs everything a pull request must pass.
 

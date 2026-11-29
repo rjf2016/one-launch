@@ -13,7 +13,7 @@ pub fn command(program: &Path) -> Command {
 
 #[allow(
     clippy::disallowed_methods,
-    reason = "the installer build reads the runner's environment"
+    reason = "the installer build reads the runner's environment, and the release command the owner's three paths"
 )]
 pub fn env(name: &str) -> Option<String> {
     std::env::var_os(name).and_then(|value| value.into_string().ok())
