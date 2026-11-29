@@ -8,17 +8,19 @@ use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ol_formats::latest_yml::{self, Yaml};
+use ol_services::updates::check::{is_newer, read_version};
 use ol_services::updates::manifest::{
     ManifestFile, RefusalReason, ReleaseKey, Verified, canonical_payload, open_held,
     sha512_of_open, verify_manifest,
 };
 use ol_services::updates::release_keys::RELEASE_KEYS;
 
-use crate::spawn;
+use crate::{installer, spawn};
 
 pub const SIGN_USAGE: &str = "usage: cargo xtask sign-manifest --installer <setup.exe> --manifest <latest.yml> --built-sha512 <base64> --key <primary key file> --openssl <full path of openssl.exe>";
 pub const VERIFY_USAGE: &str =
     "usage: cargo xtask verify-manifest --installer <setup.exe> --manifest <latest.yml>";
+pub const TAG_USAGE: &str = "usage: cargo xtask verify-tag --tag <tag> --published <tag>";
 const SIGNED_NAME: &str = "latest.signed.yml";
 const MISMATCH: &str =
     "latest.yml does not describe this installer: rebuild the release; do not sign it";
@@ -84,6 +86,37 @@ pub fn verify_command(args: &[String]) -> Result<()> {
     )?;
     println!("ok: {} signed by {}", verified.version, verified.key_id);
     Ok(())
+}
+
+pub fn tag_command(args: &[String]) -> Result<()> {
+    let options = options(args, &["--tag", "--published"], &[], TAG_USAGE)?;
+    let line = verify_tag(
+        &installer::app_version()?,
+        &options["--tag"],
+        &options["--published"],
+    )?;
+    println!("ok: {line}");
+    Ok(())
+}
+
+pub fn verify_tag(version: &str, tag: &str, published: &str) -> Result<String> {
+    if tag != format!("v{version}") {
+        bail!("the tag is {tag:?}, but this workspace builds {version}: push the tag v{version}");
+    }
+    let candidate = read_version(version).with_context(|| {
+        format!("this workspace's version {version} is not one the app's updater reads")
+    })?;
+    let Some(published) = read_version(published) else {
+        bail!(
+            "the published release's tag {published:?} is not a version the app's updater reads, so {candidate} cannot be held against it"
+        );
+    };
+    if !is_newer(&candidate, &published) {
+        bail!(
+            "{candidate} is not above the published {published}: installed copies on {published} would not take it as an update"
+        );
+    }
+    Ok(format!("{candidate} is above the published {published}"))
 }
 
 fn options(

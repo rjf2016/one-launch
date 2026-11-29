@@ -721,3 +721,161 @@ fn a_real_openssl_signs_what_the_app_accepts() {
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+fn workspace_tag() -> String {
+    format!("v{}", crate::installer::app_version().unwrap())
+}
+
+#[test]
+fn the_workspace_version_with_a_v_above_a_lower_published_tag_is_accepted() {
+    tag_command(&args(&["--tag", &workspace_tag(), "--published", "v0.0.1"]))
+        .expect("the tag the release workflow pushes for this workspace must pass");
+    assert_eq!(
+        verify_tag("1.0.0-beta.4", "v1.0.0-beta.4", "v1.0.0-beta.2").unwrap(),
+        "1.0.0-beta.4 is above the published 1.0.0-beta.2"
+    );
+}
+
+#[test]
+fn a_tag_without_the_v_is_refused_because_release_tags_are_v_and_the_version() {
+    let version = crate::installer::app_version().unwrap();
+    let result = tag_command(&args(&["--tag", &version, "--published", "v0.0.1"]));
+    assert_eq!(
+        refusal(result),
+        format!(
+            "the tag is {version:?}, but this workspace builds {version}: push the tag v{version}"
+        )
+    );
+}
+
+#[test]
+fn a_tag_of_another_version_is_refused_because_the_installer_carries_the_workspace_version() {
+    let version = crate::installer::app_version().unwrap();
+    let result = tag_command(&args(&["--tag", "v9.9.9", "--published", "v0.0.1"]));
+    assert_eq!(
+        refusal(result),
+        format!(
+            "the tag is \"v9.9.9\", but this workspace builds {version}: push the tag v{version}"
+        )
+    );
+    assert!(
+        verify_tag("1.0.0-beta.4", "v1.0.0-beta.5", "v1.0.0-beta.2").is_err(),
+        "a tag one prerelease off is still another version"
+    );
+}
+
+#[test]
+fn a_tag_with_surrounding_spaces_is_refused_because_the_tag_goes_into_the_download_address_as_written()
+ {
+    for tag in [" v1.0.0-beta.4", "v1.0.0-beta.4 ", "\tv1.0.0-beta.4\n"] {
+        assert_eq!(
+            refusal(verify_tag("1.0.0-beta.4", tag, "v1.0.0-beta.2")),
+            format!(
+                "the tag is {tag:?}, but this workspace builds 1.0.0-beta.4: push the tag v1.0.0-beta.4"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_published_version_equal_to_the_candidate_is_refused_because_copies_on_it_would_not_update() {
+    assert_eq!(
+        refusal(verify_tag("1.0.0-beta.4", "v1.0.0-beta.4", "v1.0.0-beta.4")),
+        "1.0.0-beta.4 is not above the published 1.0.0-beta.4: installed copies on 1.0.0-beta.4 would not take it as an update"
+    );
+}
+
+#[test]
+fn a_published_version_above_the_candidate_is_refused_because_copies_never_go_down() {
+    assert_eq!(
+        refusal(verify_tag("1.0.0-beta.4", "v1.0.0-beta.4", "v1.0.0")),
+        "1.0.0-beta.4 is not above the published 1.0.0: installed copies on 1.0.0 would not take it as an update"
+    );
+    assert!(verify_tag("1.0.0-beta.4", "v1.0.0-beta.4", "v1.0.0-beta.5").is_err());
+}
+
+#[test]
+fn prerelease_numbers_compare_as_numbers_not_as_text() {
+    assert!(
+        verify_tag("1.0.0-beta.10", "v1.0.0-beta.10", "v1.0.0-beta.9").is_ok(),
+        "beta.10 is above beta.9, though \"10\" sorts before \"9\" as text"
+    );
+    assert!(
+        verify_tag("1.0.0-beta.9", "v1.0.0-beta.9", "v1.0.0-beta.10").is_err(),
+        "beta.9 is below beta.10"
+    );
+}
+
+#[test]
+fn a_release_is_above_its_own_prereleases() {
+    assert!(
+        verify_tag("1.0.0", "v1.0.0", "v1.0.0-beta.4").is_ok(),
+        "1.0.0 is above 1.0.0-beta.4"
+    );
+    assert!(
+        verify_tag("1.0.0-beta.4", "v1.0.0-beta.4", "v1.0.0").is_err(),
+        "1.0.0-beta.4 is below 1.0.0"
+    );
+}
+
+#[test]
+fn a_published_tag_reads_the_same_with_or_without_its_v_as_the_app_reads_a_version() {
+    for published in ["v1.0.0-beta.2", "1.0.0-beta.2", " v1.0.0-beta.2 "] {
+        assert_eq!(
+            verify_tag("1.0.0-beta.4", "v1.0.0-beta.4", published).unwrap(),
+            "1.0.0-beta.4 is above the published 1.0.0-beta.2",
+            "{published:?}"
+        );
+    }
+    for published in ["v1.0.0-beta.4", "1.0.0-beta.4"] {
+        assert!(
+            verify_tag("1.0.0-beta.4", "v1.0.0-beta.4", published).is_err(),
+            "{published:?}"
+        );
+    }
+}
+
+#[test]
+fn a_published_tag_that_is_not_a_version_is_refused_because_the_rule_cannot_be_held_against_it() {
+    for published in ["latest", "", "v", "vv1.0.0", "1.0", "v1.0.0-beta.02"] {
+        assert_eq!(
+            refusal(verify_tag("1.0.0-beta.4", "v1.0.0-beta.4", published)),
+            format!(
+                "the published release's tag {published:?} is not a version the app's updater reads, so 1.0.0-beta.4 cannot be held against it"
+            )
+        );
+    }
+}
+
+#[test]
+fn build_metadata_is_left_out_of_the_comparison_as_the_app_leaves_it_out() {
+    assert!(
+        verify_tag("1.0.0-beta.4", "v1.0.0-beta.4", "v1.0.0-beta.4+build.7").is_err(),
+        "the app takes 1.0.0-beta.4 and 1.0.0-beta.4+build.7 as the same version, so it is no update"
+    );
+    assert!(
+        verify_tag(
+            "1.0.0-beta.4+build.1",
+            "v1.0.0-beta.4+build.1",
+            "v1.0.0-beta.4+build.0"
+        )
+        .is_err(),
+        "build metadata alone never makes a version newer"
+    );
+    assert_eq!(
+        verify_tag("1.0.0-beta.4", "v1.0.0-beta.4", "v1.0.0-beta.3+build.9").unwrap(),
+        "1.0.0-beta.4 is above the published 1.0.0-beta.3+build.9"
+    );
+}
+
+#[test]
+fn the_tag_command_takes_both_arguments_and_nothing_else() {
+    for bad in [
+        &["--tag", "v1.0.0"][..],
+        &["--published", "v1.0.0"],
+        &["--tag", "v1.0.0", "--published", "v0.1.0", "--other", "x"],
+        &["--tag=", "--published", "v0.1.0"],
+    ] {
+        assert_eq!(refusal(tag_command(&args(bad))), TAG_USAGE);
+    }
+}
