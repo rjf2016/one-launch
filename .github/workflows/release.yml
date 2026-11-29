@@ -1,0 +1,103 @@
+name: release
+
+# A pushed v<version> tag builds the installer on a GitHub-hosted runner, runs the installer's checks on that very file and attaches it, with its unsigned latest.yml, to the run. It creates no release and holds no secret: the owner makes the draft in rjf2016/one-launch, where installed copies look, signs latest.yml offline and publishes; see installer/README.md, "Making a release".
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag is on main
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE -ne 0) { throw "the tag $($env:GITHUB_REF_NAME) is not on main" }
+      # No build cache: a release is built from the lockfile alone.
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: The tag names this version, above the last published one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $published = gh api repos/rjf2016/one-launch/releases/latest --jq .tag_name
+          if ($LASTEXITCODE -ne 0 -or -not $published) { throw 'could not read the latest published release of rjf2016/one-launch' }
+          cargo run --locked --package xtask --features release -- verify-tag --tag $env:GITHUB_REF_NAME --published $published
+          if ($LASTEXITCODE -ne 0) { throw 'the tag does not fit this version' }
+      - name: The signing step's tests, through the runner's openssl
+        run: cargo test --locked --package xtask --features release
+      - name: Build the installer
+        id: build
+        # This variable is the explicit switch that makes the build an installed one, the only build that opens the real data folder; it is set on this step alone.
+        env:
+          ONELAUNCH_INSTALLED_BUILD: '1'
+        run: cargo run --locked --package xtask -- installer
+      - name: Find the installer
+        id: setup
+        run: |
+          $found = @(Get-ChildItem -Path target/installer/out -Filter 'OneLaunch-*-setup.exe' -File)
+          if ($found.Count -ne 1) { throw "expected one OneLaunch-<version>-setup.exe in target/installer/out, found $($found.Count)" }
+          if (-not (Test-Path -LiteralPath target/installer/out/latest.yml -PathType Leaf)) { throw 'target/installer/out/latest.yml is missing' }
+          "ONELAUNCH_SETUP=$($found[0].FullName)" >> $env:GITHUB_ENV
+          Write-Host "installer: $($found[0].Name)"
+      - name: Download the public Electron release
+        id: electron
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The last release of the Electron app, the one installed copies are taken over from. 1.0.0-beta.3 was never published.
+          ELECTRON_VERSION: '1.0.0-beta.2'
+        run: |
+          $name = "OneLaunch-$($env:ELECTRON_VERSION)-setup.exe"
+          $dir = Join-Path $env:RUNNER_TEMP 'electron-release'
+          $null = New-Item -ItemType Directory -Force -Path $dir
+          gh release download "v$($env:ELECTRON_VERSION)" --repo rjf2016/one-launch --pattern $name --pattern 'latest.yml' --dir $dir
+          if ($LASTEXITCODE -ne 0) { throw 'gh release download failed' }
+          $setup = Join-Path $dir $name
+          $manifest = Get-Content -Raw -LiteralPath (Join-Path $dir 'latest.yml')
+          $named = '(?m)^path:\s*["'']?' + [regex]::Escape($name) + '["'']?\s*$'
+          if ($manifest -notmatch $named) { throw "latest.yml does not name $name" }
+          if ($manifest -notmatch '(?m)^sha512:\s*["'']?([A-Za-z0-9+/=]+)["'']?\s*$') { throw 'latest.yml has no top-level sha512' }
+          $expected = $Matches[1]
+          # Both files come from the same release, so a match shows only that the download is whole, not who made the installer.
+          $actual = [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($setup)))
+          if ($actual -cne $expected) { throw 'the Electron installer does not match the sha512 in its latest.yml' }
+          "ONELAUNCH_ELECTRON_SETUP=$setup" >> $env:GITHUB_ENV
+          Write-Host 'the Electron installer matches the sha512 in its latest.yml'
+      - name: Fresh install
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: pwsh -NoProfile -File installer/tests/fresh-install.ps1 -Installer $env:ONELAUNCH_SETUP
+      - name: Uninstall
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: pwsh -NoProfile -File installer/tests/uninstall.ps1 -Installer $env:ONELAUNCH_SETUP
+      - name: Takeover of the Electron install
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.electron.outcome == 'success' }}
+        run: pwsh -NoProfile -File installer/tests/takeover.ps1 -Installer $env:ONELAUNCH_SETUP -ElectronInstaller $env:ONELAUNCH_ELECTRON_SETUP
+      - name: Update over a Rust install
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: pwsh -NoProfile -File installer/tests/update-over-rust.ps1 -Installer $env:ONELAUNCH_SETUP
+      - name: Rollback to the Electron release
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.electron.outcome == 'success' }}
+        run: pwsh -NoProfile -File installer/tests/rollback.ps1 -Installer $env:ONELAUNCH_SETUP -ElectronInstaller $env:ONELAUNCH_ELECTRON_SETUP
+      # Reached only when every step above passed, so a build that failed a check is never handed out.
+      - name: Attach the installer and the unsigned latest.yml to the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OneLaunch-${{ github.ref_name }}
+          path: |
+            target/installer/out/OneLaunch-*-setup.exe
+            target/installer/out/latest.yml
+          if-no-files-found: error
+          retention-days: 3
