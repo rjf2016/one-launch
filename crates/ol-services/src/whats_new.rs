@@ -57,37 +57,82 @@ pub struct Release {
     pub sections: &'static [Section],
 }
 
-pub static RELEASES: &[Release] = &[Release {
-    version: "1.0.0-beta.3",
-    date: "2026-10-15",
-    intro: None,
-    image: Some(Image {
-        file: "beta-3.png",
-        alt: Some("The setup guide on a new install"),
-    }),
-    sections: &[
-        Section {
-            heading: "New Features",
-            tone: Some(Tone::Success),
-            items: &[Item {
-                lead: "One Launch now tells you what changed.",
-                detail: Some(
-                    "After an update, this card shows up to inform you of any new quirks or features.",
-                ),
-            }],
-        },
-        Section {
-            heading: "Improved",
-            tone: Some(Tone::Warning),
-            items: &[Item {
-                lead: "A clearer welcome for new installs.",
-                detail: Some(
-                    "The setup guide opens with the same tagline as the rest of the app and gets to the point faster.",
-                ),
-            }],
-        },
-    ],
-}];
+// Newest first: the first entry is the one the Developer panel previews.
+pub static RELEASES: &[Release] = &[
+    Release {
+        version: "1.0.0-beta.4",
+        date: "2026-11-29",
+        intro: Some(
+            "One Launch has been rebuilt as a native Windows app. This means it takes up less disk space, and uses less of your precious memory. Your accounts, games and settings carried over.",
+        ),
+        image: None,
+        sections: &[
+            Section {
+                heading: "New Features",
+                tone: Some(Tone::Success),
+                items: &[
+                    Item {
+                        lead: "Play a recent game with one click.",
+                        detail: Some(
+                            "A game in the Recent strip starts right away, as the account it shows.",
+                        ),
+                    },
+                    Item {
+                        lead: "Start with Windows.",
+                        detail: Some(
+                            "A new switch in Settings › General opens One Launch when you sign in to Windows.",
+                        ),
+                    },
+                    Item {
+                        lead: "One Launch now tells you what changed.",
+                        detail: Some(
+                            "After an update, this card shows up to inform you of any new quirks or features.",
+                        ),
+                    },
+                ],
+            },
+            Section {
+                heading: "Improved",
+                tone: Some(Tone::Warning),
+                items: &[Item {
+                    lead: "Settings are easier to find.",
+                    detail: Some("Five tabs: General, Launchers, Artwork, Backups and Advanced."),
+                }],
+            },
+        ],
+    },
+    Release {
+        version: "1.0.0-beta.3",
+        date: "2026-10-15",
+        intro: None,
+        image: Some(Image {
+            file: "beta-3.png",
+            alt: Some("The setup guide on a new install"),
+        }),
+        sections: &[
+            Section {
+                heading: "New Features",
+                tone: Some(Tone::Success),
+                items: &[Item {
+                    lead: "One Launch now tells you what changed.",
+                    detail: Some(
+                        "After an update, this card shows up to inform you of any new quirks or features.",
+                    ),
+                }],
+            },
+            Section {
+                heading: "Improved",
+                tone: Some(Tone::Warning),
+                items: &[Item {
+                    lead: "A clearer welcome for new installs.",
+                    detail: Some(
+                        "The setup guide opens with the same tagline as the rest of the app and gets to the point faster.",
+                    ),
+                }],
+            },
+        ],
+    },
+];
 
 fn js_space(c: char) -> bool {
     matches!(
@@ -321,9 +366,13 @@ mod tests {
     #[test]
     fn a_start_shows_the_notes_once_and_never_while_a_recovery_is_due_or_the_setting_is_off() {
         let mut settings = Settings::default();
+        let beta_3 = RELEASES
+            .iter()
+            .find(|release| release.version == "1.0.0-beta.3")
+            .expect("the notes of 1.0.0-beta.3");
         assert_eq!(
             at_start(&settings, "1.0.0-beta.3", false),
-            AtStart::Show(&RELEASES[0])
+            AtStart::Show(beta_3)
         );
         assert_eq!(at_start(&settings, "1.0.0-beta.3", true), AtStart::Nothing);
         settings.insert(SettingKey::WhatsNewLastSeen, "1.0.0-beta.3".to_owned());

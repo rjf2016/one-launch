@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
-// Every case of oracle/l1 for the order of versions and the choice of the notes a start shows, and the notes themselves against the ones the Electron app ships.
+// Every case of oracle/l1 for the order of versions and the choice of the notes a start shows, and the notes themselves against the ones the Electron app ships. The notes of a later version are this app's own.
 
-use ol_services::whats_new::{RELEASES, compare_versions, pick};
+use std::cmp::Ordering;
+
+use ol_services::whats_new::{RELEASES, compare_versions, pick, pick_whats_new};
 use ol_testkit::vectors::{Answer, UNPAIRED, plain, run};
 use serde_json::{Value, json};
 
@@ -40,8 +42,20 @@ fn the_notes_are_the_ones_the_electron_app_ships() {
         &std::fs::read_to_string(ol_testkit::oracle("assets/whats-new.json")).expect("the notes"),
     )
     .expect("JSON");
+    let recorded_versions: Vec<&str> = recorded["releases"]
+        .as_array()
+        .expect("releases")
+        .iter()
+        .map(|release| release["version"].as_str().expect("a version"))
+        .collect();
+    let newer_than_recorded = |version: &str| {
+        recorded_versions
+            .iter()
+            .all(|recorded| compare_versions(version, recorded) == Ordering::Greater)
+    };
     let ours: Vec<Value> = RELEASES
         .iter()
+        .filter(|release| !newer_than_recorded(release.version))
         .map(|release| {
             let mut value = json!({
                 "version": release.version,
@@ -76,4 +90,51 @@ fn the_notes_are_the_ones_the_electron_app_ships() {
         })
         .collect();
     assert_eq!(Value::Array(ours), recorded["releases"]);
+}
+
+#[test]
+fn a_copy_taken_over_from_the_last_electron_release_sees_the_notes_of_this_version() {
+    let release = pick_whats_new("1.0.0-beta.4", None).expect("notes for 1.0.0-beta.4");
+    assert_eq!(release.version, "1.0.0-beta.4");
+    assert_eq!(
+        release.intro,
+        Some(
+            "One Launch has been rebuilt as a native Windows app. This means it takes up less disk space, and uses less of your precious memory. Your accounts, games and settings carried over."
+        )
+    );
+    assert!(release.image.is_none());
+    let shown: Vec<(&str, Vec<&str>)> = release
+        .sections
+        .iter()
+        .map(|section| {
+            (
+                section.heading,
+                section.items.iter().map(|item| item.lead).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                "New Features",
+                vec![
+                    "Play a recent game with one click.",
+                    "Start with Windows.",
+                    "One Launch now tells you what changed.",
+                ]
+            ),
+            ("Improved", vec!["Settings are easier to find."]),
+        ]
+    );
+    assert_eq!(
+        RELEASES.first().map(|newest| newest.version),
+        Some("1.0.0-beta.4"),
+        "the Developer panel previews the first entry as the newest"
+    );
+    assert_eq!(
+        pick_whats_new("1.0.0-beta.4", Some("1.0.0-beta.3")).map(|release| release.version),
+        Some("1.0.0-beta.4")
+    );
+    assert!(pick_whats_new("1.0.0-beta.4", Some("1.0.0-beta.4")).is_none());
 }
