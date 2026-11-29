@@ -64,7 +64,7 @@ jobs:
           $name = "OneLaunch-$($env:ELECTRON_VERSION)-setup.exe"
           $dir = Join-Path $env:RUNNER_TEMP 'electron-release'
           $null = New-Item -ItemType Directory -Force -Path $dir
-          gh release download "v$($env:ELECTRON_VERSION)" --repo rjf2016/one-launch --pattern $name --pattern 'latest.yml' --dir $dir
+          gh release download "v$($env:ELECTRON_VERSION)" --repo rjf2016/one-launch-electron --pattern $name --pattern 'latest.yml' --dir $dir
           if ($LASTEXITCODE -ne 0) { throw 'gh release download failed' }
           $setup = Join-Path $dir $name
           $manifest = Get-Content -Raw -LiteralPath (Join-Path $dir 'latest.yml')
