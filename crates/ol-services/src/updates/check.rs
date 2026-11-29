@@ -28,7 +28,7 @@ pub fn check(http: &dyn UpdateHttp, current: &Version) -> Result<Checked, Update
     let tag = latest_tag(http)?;
     let manifest = release_manifest(http, &tag)?;
     let version = manifest_version(&manifest)?;
-    if version.cmp_precedence(current) == Ordering::Greater {
+    if is_newer(&version, current) {
         Ok(Checked::Newer {
             tag,
             version,
@@ -87,18 +87,25 @@ fn release_manifest(http: &dyn UpdateHttp, tag: &ReleaseTag) -> Result<Yaml, Upd
         .ok_or(UpdateFailure::UnreadableManifest)
 }
 
+pub fn is_newer(offered: &Version, running: &Version) -> bool {
+    offered.cmp_precedence(running) == Ordering::Greater
+}
+
 // The rule of the `semver` package the Electron copy's updater parses with: surrounding white space and one leading `v` are allowed.
+pub fn read_version(text: &str) -> Option<Version> {
+    let trimmed = text.trim();
+    Version::parse(trimmed.strip_prefix('v').unwrap_or(trimmed)).ok()
+}
+
 fn manifest_version(manifest: &Yaml) -> Result<Version, UpdateFailure> {
     let written = match manifest {
         Yaml::Map(_) => manifest.get("version"),
         _ => None,
     };
-    if let Some(Yaml::Text(text)) = written {
-        let trimmed = text.trim();
-        let plain = trimmed.strip_prefix('v').unwrap_or(trimmed);
-        if let Ok(version) = Version::parse(plain) {
-            return Ok(version);
-        }
+    if let Some(Yaml::Text(text)) = written
+        && let Some(version) = read_version(text)
+    {
+        return Ok(version);
     }
     Err(UpdateFailure::InvalidVersion(match written {
         Some(Yaml::Text(text) | Yaml::Number(text)) => text.clone(),

@@ -237,7 +237,7 @@ pub fn run(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn app_version() -> Result<String> {
+pub fn app_version() -> Result<String> {
     let json = workspace::output(
         "cargo",
         &[
