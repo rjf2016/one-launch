@@ -10,7 +10,10 @@ use ol_services::whats_new::{RELEASES, Release};
 use regex::Regex;
 use serde::Deserialize;
 
-use super::{openssl_program, openssl_sign, options, sign_manifest, verify, verify_tag};
+use super::{
+    is_newer, openssl_program, openssl_sign, options, read_version, sign_manifest, verify,
+    verify_tag,
+};
 use crate::{installer, spawn, workspace};
 
 pub const USAGE: &str = "usage: cargo run --locked -p xtask --features release -- release [--key <primary key file>] [--openssl <full path of openssl.exe>] [--gh <full path of gh.exe>] [--notes <file>]; a path left out is read from ONELAUNCH_RELEASE_KEY, ONELAUNCH_RELEASE_OPENSSL or ONELAUNCH_RELEASE_GH";
@@ -191,6 +194,11 @@ fn standing(releases: &[Listed], version: &str, tag: &str) -> Result<Standing> {
         ),
         (found, None) => {
             verify_tag(version, tag, &latest.tag_name)?;
+            if let Some(higher) = higher_full_release(releases, version, tag) {
+                bail!(
+                    "{version} is not above {higher}, a full release of {REPOSITORY} that GitHub does not name the latest; nothing was published"
+                );
+            }
             Ok(if found.is_some() {
                 Standing::Draft
             } else {
@@ -198,6 +206,17 @@ fn standing(releases: &[Listed], version: &str, tag: &str) -> Result<Standing> {
             })
         }
     }
+}
+
+fn higher_full_release<'a>(releases: &'a [Listed], version: &str, tag: &str) -> Option<&'a str> {
+    let ours = read_version(version)?;
+    releases
+        .iter()
+        .filter(|release| !release.is_draft && !release.is_prerelease && release.tag_name != tag)
+        .find(|release| {
+            read_version(&release.tag_name).is_some_and(|theirs| is_newer(&theirs, &ours))
+        })
+        .map(|release| release.tag_name.as_str())
 }
 
 fn only_these(dir: &Path, names: [&str; 2]) -> Result<()> {
@@ -308,6 +327,18 @@ pub fn release(
     if !confirm(&ready)? {
         return Ok(Outcome::LeftAsDraft);
     }
+    // The answer can take minutes, and GitHub publishes whatever the draft holds by then: the draft is held to the same checks once more, as close to the publishing as it gets.
+    if !matches!(standing(&hub.releases()?, version, &tag)?, Standing::Draft) {
+        bail!("the draft of {tag} is gone from {REPOSITORY}; nothing was published");
+    }
+    checked_copy(
+        hub,
+        &tag,
+        version,
+        &built,
+        &plan.work.join("draft-again"),
+        plan.keys,
+    )?;
     hub.publish(&tag)?;
     let listed = hub.releases()?;
     let published = listed.iter().any(|release| {
@@ -316,6 +347,11 @@ pub fn release(
     if !published {
         bail!(
             "{tag} was sent to be published, but GitHub does not list it as the latest full release of {REPOSITORY}: installed copies will not find it; look at the releases page now"
+        );
+    }
+    if let Some(higher) = higher_full_release(&listed, version, &tag) {
+        bail!(
+            "{tag} is PUBLISHED and named the latest, but {REPOSITORY} also holds the higher release {higher}: name that one the latest on GitHub now"
         );
     }
     checked_copy(

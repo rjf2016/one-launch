@@ -26,7 +26,16 @@ What the command does, in this order, stopping at the first thing that does not 
 - It makes the draft with the installer, the signed `latest.yml` and the notes. The draft never holds an unsigned manifest.
 - It downloads the draft again and holds it to the pinned keys and to the SHA-512 of the log. A draft with any other file is refused.
 - It shows what it checked and asks for the version to be typed. Anything else leaves the draft; the command run again checks that draft and asks again, and signs nothing.
-- It publishes the draft as a full release, the latest one, and then downloads and checks the published files once more.
+- After the answer it checks the draft, and that no higher release was published meanwhile, once more.
+- It publishes the draft as a full release, the latest one, and then downloads and checks the published files once more, and that no release is above this one.
+
+Where the command stopped decides what is left:
+
+- Before the draft: nothing was signed that left the PC, and nothing was uploaded. Fix what the error names and run the command again.
+- After the draft, before the publishing: the draft is on GitHub, signed, and not public. Run the command again, which checks that draft and signs nothing, or delete the draft on GitHub.
+- After the publishing: the release is public, and the error says what does not hold. For files that do not check out, delete the release on GitHub at once. For a release that is not named the latest, or a higher one beside it, set the right release as the latest on the releases page. When the error is only that GitHub could not be read, check by hand: `gh release download v<version> --repo rjf2016/one-launch --dir <empty folder>`, then `verify-manifest` on the two files, and look at which release the page names the latest.
+
+GitHub publishes whatever the draft holds at that moment. The last check of the draft comes right before the publishing, but nothing ties the two together: someone who can write to this repository and changes the draft in between gets it published, and the check afterwards is what finds it.
 
 The command takes three paths, each from a flag or, without the flag, from a variable of the owner's environment: the key file (`--key`, `ONELAUNCH_RELEASE_KEY`), `openssl.exe` (`--openssl`, `ONELAUNCH_RELEASE_OPENSSL`) and `gh.exe` (`--gh`, `ONELAUNCH_RELEASE_GH`). Set once, for example `setx ONELAUNCH_RELEASE_GH "C:\Program Files\GitHub CLI\gh.exe"`, they leave the command without arguments.
 

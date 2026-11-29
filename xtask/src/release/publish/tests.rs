@@ -104,6 +104,7 @@ struct FakeHub {
     drafted: RefCell<Option<(String, String)>>,
     named_latest: Cell<bool>,
     swap_at_publish: RefCell<Option<PathBuf>>,
+    higher_at_publish: Cell<bool>,
 }
 
 impl FakeHub {
@@ -167,6 +168,11 @@ impl Hub for FakeHub {
         if let Some(from) = self.swap_at_publish.borrow().as_ref() {
             copy_all(from, &self.store.join(tag));
         }
+        if self.higher_at_publish.get() {
+            self.listed
+                .borrow_mut()
+                .push(listed("v3.0.0", false, false));
+        }
         let latest = self.named_latest.get();
         for release in self.listed.borrow_mut().iter_mut() {
             if release.tag_name == tag {
@@ -180,12 +186,15 @@ impl Hub for FakeHub {
     }
 }
 
+type Change = Box<dyn Fn(&FakeHub)>;
+
 struct World {
     dir: PathBuf,
     key: TestKey,
     hub: FakeHub,
     signs: Cell<u32>,
     asked: RefCell<Option<String>>,
+    while_asked: RefCell<Option<Change>>,
 }
 
 fn world(name: &str) -> World {
@@ -201,6 +210,7 @@ fn world(name: &str) -> World {
         drafted: RefCell::new(None),
         named_latest: Cell::new(true),
         swap_at_publish: RefCell::new(None),
+        higher_at_publish: Cell::new(false),
     };
     World {
         dir,
@@ -208,6 +218,7 @@ fn world(name: &str) -> World {
         hub,
         signs: Cell::new(0),
         asked: RefCell::new(None),
+        while_asked: RefCell::new(None),
     }
 }
 
@@ -232,6 +243,9 @@ impl World {
             },
             |ready| {
                 *self.asked.borrow_mut() = Some(format!("{ready:?}"));
+                if let Some(change) = self.while_asked.borrow().as_ref() {
+                    change(&self.hub);
+                }
                 Ok(answer)
             },
         )
@@ -278,6 +292,9 @@ fn a_green_run_becomes_a_signed_draft_that_is_checked_and_then_published() {
             "releases",
             "download_run 7 OneLaunch-v1.2.3",
             "create_draft v1.2.3",
+            "assets v1.2.3",
+            "download_release v1.2.3",
+            "releases",
             "assets v1.2.3",
             "download_release v1.2.3",
             "publish v1.2.3",
@@ -328,6 +345,9 @@ fn an_answer_other_than_the_version_leaves_the_draft_and_the_next_run_publishes_
         [
             "runs",
             "log 7",
+            "releases",
+            "assets v1.2.3",
+            "download_release v1.2.3",
             "releases",
             "assets v1.2.3",
             "download_release v1.2.3",
@@ -742,4 +762,72 @@ fn what_gh_prints_is_read() {
             .collect::<Vec<_>>(),
         ["latest.yml", "OneLaunch-1.0.0-beta.5-setup.exe"]
     );
+}
+
+#[test]
+fn a_full_release_above_the_candidate_that_github_does_not_name_the_latest_is_refused() {
+    let world = world("higher-not-latest");
+    world
+        .hub
+        .listed
+        .borrow_mut()
+        .push(listed("v2.0.0", false, false));
+    assert!(refusal(world.go("work", true)).contains("1.2.3 is not above v2.0.0"));
+    assert_eq!(world.calls(), ["runs", "log 7", "releases"]);
+    world.nothing_left_github();
+    world.end();
+}
+
+#[test]
+fn a_higher_release_published_while_the_owner_is_asked_stops_the_publishing() {
+    let world = world("higher-while-asked");
+    *world.while_asked.borrow_mut() = Some(Box::new(|hub| {
+        let mut listed_now = hub.listed.borrow_mut();
+        listed_now[0].is_latest = false;
+        listed_now.push(listed("v2.0.0", false, true));
+    }));
+    assert!(refusal(world.go("work", true)).contains("is not above the published 2.0.0"));
+    assert!(!world.did("publish"));
+    world.end();
+}
+
+#[test]
+fn a_draft_changed_while_the_owner_is_asked_is_not_published() {
+    let world = world("swap-while-asked");
+    let other = signed_folder(
+        &world.dir.join("other"),
+        "an installer no run built",
+        &world.key,
+    );
+    let store = world.hub.store.join(TAG);
+    *world.while_asked.borrow_mut() = Some(Box::new(move |_| copy_all(&other, &store)));
+    assert!(refusal(world.go("work", true)).contains("not the one the run built"));
+    assert!(!world.did("publish"));
+    world.end();
+}
+
+#[test]
+fn a_draft_removed_while_the_owner_is_asked_is_not_published() {
+    let world = world("gone-while-asked");
+    *world.while_asked.borrow_mut() = Some(Box::new(|hub| {
+        hub.listed
+            .borrow_mut()
+            .retain(|release| release.tag_name != TAG);
+    }));
+    assert_eq!(
+        refusal(world.go("work", true)),
+        "the draft of v1.2.3 is gone from rjf2016/one-launch; nothing was published"
+    );
+    assert!(!world.did("publish"));
+    world.end();
+}
+
+#[test]
+fn a_higher_release_that_appears_at_the_moment_of_publishing_is_named_loudly() {
+    let world = world("higher-at-publish");
+    world.hub.higher_at_publish.set(true);
+    let refused = refusal(world.go("work", true));
+    assert!(refused.starts_with("v1.2.3 is PUBLISHED and named the latest"));
+    assert!(refused.contains("the higher release v3.0.0"));
+    world.end();
 }
