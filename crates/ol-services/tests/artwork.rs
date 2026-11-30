@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// The artwork lookups against an internet that exists only in the test: every address asked is written down, and SteamGridDB answers from the recordings in oracle/fixtures/external. No test here opens a socket.
+// The artwork lookups against an internet that exists only in the test: every address asked is written down, and SteamGridDB answers from the recordings in testdata/fixtures/external. No test here opens a socket.
 
 use std::collections::HashMap;
 use std::fs;
@@ -26,7 +26,7 @@ use ol_services::log::Log;
 use ol_sim::artwork::solid_png;
 use ol_store::{ArtworkRow, Store, database_path};
 use ol_testkit::vectors::{Vectors, bytes};
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use ol_vault::Secret;
 use time::OffsetDateTime;
 use time::macros::datetime;
@@ -40,7 +40,7 @@ const SGDB: &str = "https://www.steamgriddb.com/api/v2";
 const FILTER: &str = "types=static&nsfw=false&humor=false";
 
 fn recorded(name: &str) -> String {
-    fs::read_to_string(oracle(&format!("fixtures/external/steamgriddb/{name}"))).unwrap()
+    fs::read_to_string(testdata(&format!("fixtures/external/steamgriddb/{name}"))).unwrap()
 }
 
 fn png() -> Vec<u8> {
@@ -316,7 +316,7 @@ fn a_battlenet_and_a_delisted_epic_game_are_known_by_their_steam_id_without_a_se
 }
 
 #[test]
-fn a_game_without_a_known_id_is_searched_by_name_with_the_electron_apps_two_addresses() {
+fn a_game_without_a_known_id_is_searched_by_name_at_two_addresses() {
     let mut library = Library::new();
     let id = library.install(
         LauncherId::Epic,
@@ -549,7 +549,7 @@ fn with_a_steam_id_steamgriddb_is_asked_by_that_id_and_only_for_the_kinds_still_
 }
 
 #[test]
-fn what_steamgriddb_refuses_is_told_in_the_electron_apps_words_and_never_with_the_key() {
+fn what_steamgriddb_refuses_is_told_in_fixed_words_and_never_with_the_key() {
     let autocomplete = format!("{SGDB}/search/autocomplete/Some%20Game");
     let echoing = format!(r#"{{"success":false,"errors":["Bad key {KEY}","quota",5]}}"#);
     for (answer, miss) in [
@@ -1634,9 +1634,8 @@ fn a_refresh_of_a_game_that_does_not_exist_is_refused() {
     assert_eq!(error.to_string(), "Game no-such-game does not exist");
 }
 
-// Every recorded case of the Electron app's sniffImage.
 #[test]
-fn bytes_are_told_apart_as_the_electron_app_tells_them() {
+fn bytes_are_told_apart_as_the_recorded_cases_tell_them() {
     let vectors = Vectors::load("l1/core/sniffImage.json");
     for case in &vectors.cases {
         let sniffed = sniff_image(&bytes(&case.args[0])).map(|ext| ext.as_str().to_owned());

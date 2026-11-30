@@ -91,7 +91,7 @@ pub fn is_newer(offered: &Version, running: &Version) -> bool {
     offered.cmp_precedence(running) == Ordering::Greater
 }
 
-// The rule of the `semver` package the Electron copy's updater parses with: surrounding white space and one leading `v` are allowed.
+// The rule of the `semver` package: surrounding white space and one leading `v` are allowed.
 pub fn read_version(text: &str) -> Option<Version> {
     let trimmed = text.trim();
     Version::parse(trimmed.strip_prefix('v').unwrap_or(trimmed)).ok()

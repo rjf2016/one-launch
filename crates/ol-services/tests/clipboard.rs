@@ -10,7 +10,7 @@ use ol_platform_api::{CancelToken, ClipboardError, Clock};
 use ol_platform_fake::{FakeClock, Kept, OpLog, RecordingClipboard};
 use ol_services::clipboard::{CLEAR_AFTER, ClipboardService, CopyField, Timer, copy_account_field};
 use ol_store::{Store, database_path};
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use ol_vault::{FakeVault, Secret, Vault, VaultError};
 use time::macros::datetime;
 
@@ -364,7 +364,7 @@ impl Fixture {
 }
 
 fn fixture() -> Fixture {
-    let scratch = Scratch::with_copy_of("clipboard", &oracle("fixtures/data-folder"));
+    let scratch = Scratch::with_copy_of("clipboard", &testdata("fixtures/data-folder"));
     let (store, _) = Store::open(&database_path(scratch.path())).unwrap();
     Fixture {
         _scratch: scratch,

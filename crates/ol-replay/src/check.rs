@@ -1,11 +1,7 @@
-// Holds the replay of a recorded run to its recording in oracle/l2: every platform event, the job events, and what the run left behind for the four launchers, their games' artwork among it. Left out of every comparison: the vault probe and the log lines, because nothing builds them yet, and the copies to the clipboard, which the replay does not make.
-//
-// One difference from the recordings is on purpose, on the owner's word of 2026-11-22: a Riot game is looked up like every other game and gets its cover from SteamGridDB once a key is stored, so the launcher's own icon is no longer stored in a cover's place. Where a recording ends with that stand-in, the replay is held to what the same lookup leaves without it: no artwork row for the game, and the reason of the miss in place of the stand-in's sentence. `without_the_stand_in` is that rule, and the only one. It rewrites the recording alone: a stand-in the replay writes is a difference.
-
 use std::fs;
 
 use ol_testkit::vectors::difference;
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -25,7 +21,7 @@ const STAND_IN_MISS: &str = "No cover found online; showing the game\u{2019}s ow
 const MISS_WITHOUT_A_KEY: &str = "Not found on Steam; add a SteamGridDB API key in Settings";
 
 pub fn recorded(folder: &str, name: &str) -> Value {
-    let path = oracle(&format!("l2/{folder}/{name}.json"));
+    let path = testdata(&format!("l2/{folder}/{name}.json"));
     serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -38,8 +34,8 @@ fn replay(name: &str) -> (Value, Value) {
     let clock = OffsetDateTime::parse(rules["clock"].as_str().unwrap(), &Rfc3339).unwrap();
     let scratch = Scratch::new("replay-check");
     let setup = Setup {
-        scenarios: &oracle("fixtures/dev-only/fake-launchers"),
-        fixtures: &oracle("fixtures/launchers"),
+        scenarios: &testdata("fixtures/dev-only/fake-launchers"),
+        fixtures: &testdata("fixtures/launchers"),
         scratch: scratch.path(),
         version: RECORDED_VERSION,
         clock,
@@ -67,7 +63,7 @@ fn events(all: &[Value], kind: &str) -> Vec<Value> {
         .collect()
 }
 
-// The recorded artwork rows as this build is held to them: see the head of this file. Answers the rows and how many stand-ins it took out.
+// A Riot game gets its cover from SteamGridDB, not the launcher's icon, so a recorded stand-in gives way to what the lookup leaves without it.
 fn without_the_stand_in(artwork: &Value, attempts: &Value) -> (Value, Value, usize) {
     let stood_in = |row: &&Value| row["source"] == STAND_IN_SOURCE;
     let rows = artwork.as_array().cloned().unwrap_or_default();
@@ -86,7 +82,7 @@ fn without_the_stand_in(artwork: &Value, attempts: &Value) -> (Value, Value, usi
     (kept.into(), misses.into(), games.len())
 }
 
-// What of a final state this build can be held to: see the head of this file.
+// The vault probe and the log lines are left out: the replay does not make them.
 fn comparable(state: &Value, recorded: bool) -> Value {
     let tables = &state["db"]["tables"];
     let (artwork, attempts) = if recorded {

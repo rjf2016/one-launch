@@ -170,7 +170,7 @@ fn written_length(stored: &StoredBlob<'_>) -> usize {
     count.0
 }
 
-// The JSON that is encrypted and stored, byte for byte the Electron app's. It is the session: the caller seals it at once.
+// Byte for byte as earlier versions stored it; it is the session, so the caller seals it at once.
 pub fn serialize_blob(blob: &EpicSessionBlob) -> String {
     let stored = stored(blob);
     // Sized exactly, escapes counted, so no growth leaves a copy of the session behind in a freed buffer.

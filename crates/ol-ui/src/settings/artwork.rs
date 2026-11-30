@@ -132,7 +132,6 @@ impl SettingsView {
                 let text = self.artwork.field.text(cx);
                 let pasted = text.chars().count() > self.artwork.typed + 1;
                 self.artwork.typed = text.chars().count();
-                // A pasted key is stored at once, as in the Electron app.
                 if pasted && looks_like_a_key(text.trim()) {
                     self.try_save_key(true, window, cx);
                 }
@@ -483,7 +482,6 @@ impl SettingsView {
     }
 }
 
-// What the Electron app says after its Rescan.
 fn rescanned(scanned: &[LibraryScanResult]) -> String {
     let added: usize = scanned.iter().map(|launcher| launcher.added).sum();
     let removed: usize = scanned.iter().map(|launcher| launcher.removed).sum();

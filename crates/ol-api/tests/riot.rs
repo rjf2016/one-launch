@@ -20,7 +20,7 @@ use ol_model::{
 use ol_sim::FakeLaunchers;
 use ol_store::{Store, database_path};
 use ol_testkit::vectors::sha256_hex;
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::{FakeVault, Vault, VaultError};
 use serde_json::{Value, json};
 use time::macros::datetime;
@@ -163,7 +163,7 @@ impl Fakes {
 }
 
 fn scenario() -> Value {
-    let file = oracle(SCENARIO).join("scenario.json");
+    let file = testdata(SCENARIO).join("scenario.json");
     serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
 }
 
@@ -187,7 +187,7 @@ fn mains_id_token() -> String {
 }
 
 fn fixture_file() -> String {
-    let file = oracle("fixtures/launchers/riot/RiotGamesPrivateSettings.yaml");
+    let file = testdata("fixtures/launchers/riot/RiotGamesPrivateSettings.yaml");
     String::from_utf8(fs::read(file).unwrap()).unwrap()
 }
 
@@ -212,8 +212,8 @@ fn fakes_with(knobs: Option<&Value>, prepare: &dyn Fn(&Path)) -> Fakes {
     let scratch = Scratch::new("api-riot");
     let launchers_dir = scratch.join("launchers");
     ol_sim::lay_down(
-        &oracle(SCENARIO),
-        &oracle("fixtures/launchers"),
+        &testdata(SCENARIO),
+        &testdata("fixtures/launchers"),
         &launchers_dir,
     )
     .unwrap();
@@ -432,7 +432,7 @@ fn refusal<T>(answer: Result<T, ApiError>) -> (&'static str, String) {
 fn a_scan_finds_riots_game_and_the_client_names_the_account_whose_sign_in_it_holds() {
     let fakes = fakes(None);
     let recorded: Value =
-        serde_json::from_str(&fs::read_to_string(oracle("l2/expected/play-riot.json")).unwrap())
+        serde_json::from_str(&fs::read_to_string(testdata("l2/expected/play-riot.json")).unwrap())
             .unwrap();
     let recorded = recorded["final"]["db"]["tables"]["games"]
         .as_array()
@@ -1818,7 +1818,7 @@ fn a_switch_the_last_run_did_not_finish_is_offered_and_put_back() {
 
     // What a crash during the sign-in leaves: the journal of the fixtures, naming this run's launcher, account and snapshot.
     let mut journal: Value = serde_json::from_str(
-        &fs::read_to_string(oracle("fixtures/journal/switch-signing-in.json")).unwrap(),
+        &fs::read_to_string(testdata("fixtures/journal/switch-signing-in.json")).unwrap(),
     )
     .unwrap();
     journal["launcher"] = "riot".into();

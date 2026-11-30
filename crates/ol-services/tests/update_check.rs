@@ -87,7 +87,7 @@ fn failure(result: Result<Checked, UpdateFailure>) -> String {
 }
 
 #[test]
-fn the_eight_cases_of_describe_update_error_give_the_electron_sentences() {
+fn the_eight_cases_of_describe_update_error_give_fixed_sentences() {
     let cases: [(UpdateFailure, &str); 8] = [
         (
             UpdateFailure::from(HttpError::Failed("the host was not found")),

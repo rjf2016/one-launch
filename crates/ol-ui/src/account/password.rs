@@ -439,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn the_line_after_a_copy_has_the_electron_apps_words() {
+    fn the_line_after_a_copy_says_when_it_clears() {
         let private = CopyResult {
             clear_after: Duration::from_secs(30),
             history_excluded: true,

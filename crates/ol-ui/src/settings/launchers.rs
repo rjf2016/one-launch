@@ -15,7 +15,7 @@ use crate::local_time;
 use crate::picker::{Picked, pick_program};
 use crate::widgets::{Button, PillTone, Tone, icon, launcher_dot, panel, pill, spot_of};
 
-// The last answer of this run, shown at once on a later visit while a fresh one is read, as the Electron app keeps it in its store.
+// The last answer of this run, shown at once on a later visit while a fresh one is read.
 pub type KnownStatuses = Rc<RefCell<Option<Vec<LauncherStatus>>>>;
 
 #[derive(Default)]
@@ -98,7 +98,7 @@ impl Launchers {
 }
 
 impl SettingsView {
-    // As the Electron app mounts the panel afresh: every row folded, nothing a row asked for still counted, and a fresh read.
+    // The panel as if mounted afresh: every row folded, nothing a row asked for still counted, and a fresh read.
     pub(super) fn enter_launchers(&mut self, cx: &mut Context<Self>) {
         let launchers = &mut self.launchers;
         launchers.open.clear();
@@ -169,7 +169,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    // Refused during a switch before the dialog opens, as the Electron app's requireIdle refuses it; the backend asks again once a file is chosen.
+    // Refused during a switch before the dialog opens; the backend asks again once a file is chosen.
     pub(super) fn locate(&mut self, launcher: LauncherId, cx: &mut Context<Self>) {
         let launchers = &self.launchers;
         if launchers.working(launcher)

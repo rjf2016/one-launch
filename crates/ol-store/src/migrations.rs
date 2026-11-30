@@ -11,7 +11,7 @@ impl Migration {
     }
 }
 
-// The text of each step is the Electron app's, byte for byte: SQLite keeps a table's CREATE statement as it was written, and an install taken over must end at the same schema.
+// The text of each step is fixed byte for byte: SQLite keeps a table's CREATE statement as written, and an install taken over must end at the same schema.
 pub const MIGRATIONS: [Migration; 5] = [
     Migration {
         version: 1,

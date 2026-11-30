@@ -981,7 +981,7 @@ mod tests {
     use std::fs;
 
     use ol_adapters::steam::{SteamConfig, Timing};
-    use ol_testkit::{Scratch, oracle};
+    use ol_testkit::{Scratch, testdata};
     use ol_vault::{FakeVault, Secret};
     use time::macros::datetime;
 
@@ -1010,8 +1010,8 @@ mod tests {
         let data_dir = scratch.join("data");
         fs::create_dir_all(&data_dir).unwrap();
         ol_sim::lay_down(
-            &oracle("fixtures/dev-only/fake-launchers/all-four"),
-            &oracle("fixtures/launchers"),
+            &testdata("fixtures/dev-only/fake-launchers/all-four"),
+            &testdata("fixtures/launchers"),
             &launchers_dir,
         )
         .unwrap();

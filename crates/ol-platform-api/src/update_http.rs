@@ -1,4 +1,4 @@
-// What the updater asks of the internet, and nothing else: GitHub's latest release of One Launch, a release's `latest.yml` and a release's installer, asked as the installed Electron copies ask them. The address of each first request is built whole here, a redirect leads only where `UpdateRequest::redirected` allows, and the headers are fixed and carry nothing of the install or of the user. The real client and the fake are handed the same request and send or record its `headers()`.
+// What the updater asks of the internet, and nothing else: GitHub's latest release of One Launch, a release's `latest.yml` and a release's installer, asked as earlier versions ask them. The address of each first request is built whole here, a redirect leads only where `UpdateRequest::redirected` allows, and the headers are fixed and carry nothing of the install or of the user. The real client and the fake are handed the same request and send or record its `headers()`.
 
 use std::fmt;
 use std::io;
@@ -12,7 +12,7 @@ use crate::http::{
     strip_prefix_ignoring_case, without_dot_segments,
 };
 
-// The Electron app's `RELEASE_FEED`: the repository rjf2016/one-launch on GitHub.
+// The feed every installed copy asks, earlier versions included.
 pub const FEED_HOST: &str = "github.com";
 pub const FEED_REPOSITORY: &str = "/rjf2016/one-launch";
 
@@ -24,7 +24,7 @@ pub const MANIFEST_FILE: &str = "latest.yml";
 pub const ACCEPT_JSON: &str = "application/json";
 pub const ACCEPT_ANY: &str = "*/*";
 pub const CACHE_CONTROL: &str = "no-cache";
-// What the Electron app's updater sends, so this copy looks no different to GitHub than an installed Electron copy.
+// What earlier versions' updater sends, so this copy looks no different to GitHub.
 pub const USER_AGENT: &str = "electron-builder";
 
 const TAG_LONGEST: usize = 64;

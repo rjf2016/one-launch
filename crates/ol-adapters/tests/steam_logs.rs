@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// The cases of oracle/l1 for the two Steam logs as they are read from disk: only what was added since a mark, and only the end of that.
+// The recorded cases for the two Steam logs, read from disk: only what was added since a mark, and only the end of that.
 
 use std::fs;
 
@@ -12,7 +12,7 @@ use ol_testkit::Scratch;
 use ol_testkit::vectors::{Answer, Case, bytes, plain, run};
 use serde_json::{Value, json};
 
-// The log of a case, written where the port can read it; a case without a file gets the path of none.
+// A case without a file gets the path of none.
 fn with_log(case: &Case, name: &str, read: impl Fn(&ScratchFiles, &str, u64) -> Value) -> Answer {
     let scratch = Scratch::new("steam-log");
     let path = scratch.join(name);

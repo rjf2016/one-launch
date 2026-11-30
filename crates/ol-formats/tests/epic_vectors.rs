@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Every case of oracle/l1/epic, run against the port. A case is left out only for a reason named here, and the test says which cases it left out.
+// Every recorded case of Epic, run against the parser; a case is left out only for a reason named here.
 
 use ol_formats::epic::ini::{Eol, IniLayout, join_ini, rewrite_section, split_ini};
 use ol_formats::epic::launcher_log::{
@@ -22,7 +22,7 @@ const V8_WORDING: &str =
     "refused by both; the reason is the JavaScript engine's wording of a JSON error";
 const TOO_DEEP: &str = "nested deeper than the 128 levels the JSON reader takes";
 const TOO_LARGE: &str = "a number past what the JSON reader takes";
-const LOST_CHARACTER: &str = "a file with CRLF that ends in a bare LF, where the Electron app drops the character before that LF; the port keeps it, because every other byte is left alone (plan/GAPS.md)";
+const LOST_CHARACTER: &str = "a file with CRLF that ends in a bare LF, where the recording drops the character before that LF; this parser keeps it, because every other byte is left alone";
 const LOSES_A_CHARACTER: [&str; 5] = [
     "mixed-crlf-then-lf-end",
     "mixed-crlf-then-lf-end-long",
@@ -35,7 +35,7 @@ fn loses_a_character(case: &Case) -> bool {
     LOSES_A_CHARACTER.contains(&case.id.as_str())
 }
 
-const SHOWN_WHOLE: &str = "a Data value of 8 characters or fewer, which the Electron app shows whole in a plan; the port shows its length, because a session value is never shown (plan/GAPS.md)";
+const SHOWN_WHOLE: &str = "a Data value of 8 characters or fewer, which the recording shows whole in a plan; this code shows its length, because a session value is never shown";
 const SHOWS_A_SHORT_VALUE: [&str; 8] = [
     "enable-lowercase",
     "data-short-plain",

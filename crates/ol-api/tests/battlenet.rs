@@ -18,7 +18,7 @@ use ol_model::{JobState, JobStep, JobStepStatus, LaunchJob, LauncherId, SwitchPl
 use ol_platform_fake::RegistryValue;
 use ol_sim::FakeLaunchers;
 use ol_testkit::vectors::sha256_hex;
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::FakeVault;
 use serde_json::{Value, json};
 use time::macros::datetime;
@@ -158,7 +158,7 @@ impl Fakes {
 }
 
 fn scenario() -> Value {
-    let file = oracle(SCENARIO).join("scenario.json");
+    let file = testdata(SCENARIO).join("scenario.json");
     serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
 }
 
@@ -199,7 +199,7 @@ fn account_id_of(login: &str) -> String {
 }
 
 fn fixture_config() -> Vec<u8> {
-    fs::read(oracle("fixtures/launchers/battlenet/Battle.net.config")).unwrap()
+    fs::read(testdata("fixtures/launchers/battlenet/Battle.net.config")).unwrap()
 }
 
 // The logins of the fixture's SavedAccountNames, read off its line here and not by the code under test.
@@ -218,8 +218,8 @@ fn fakes(knobs: Option<&Value>) -> Fakes {
     let scratch = Scratch::new("api-battlenet");
     let launchers_dir = scratch.join("launchers");
     ol_sim::lay_down(
-        &oracle(SCENARIO),
-        &oracle("fixtures/launchers"),
+        &testdata(SCENARIO),
+        &testdata("fixtures/launchers"),
         &launchers_dir,
     )
     .unwrap();
@@ -387,7 +387,7 @@ fn detail(job: &LaunchJob, id: &str) -> String {
 fn a_scan_finds_battlenets_game_and_the_client_lists_its_saved_logins() {
     let fakes = fakes(None);
     let recorded: Value = serde_json::from_str(
-        &fs::read_to_string(oracle("l2/expected/play-battlenet.json")).unwrap(),
+        &fs::read_to_string(testdata("l2/expected/play-battlenet.json")).unwrap(),
     )
     .unwrap();
     let recorded = recorded["final"]["db"]["tables"]["games"]
@@ -866,7 +866,7 @@ fn a_switch_the_last_run_did_not_finish_is_offered_and_put_back() {
 
     // What a crash during the sign-in leaves: the journal of the fixtures, naming this run's launcher, account and snapshot.
     let mut journal: Value = serde_json::from_str(
-        &fs::read_to_string(oracle("fixtures/journal/switch-signing-in.json")).unwrap(),
+        &fs::read_to_string(testdata("fixtures/journal/switch-signing-in.json")).unwrap(),
     )
     .unwrap();
     journal["launcher"] = "battlenet".into();

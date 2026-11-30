@@ -130,7 +130,7 @@ pub fn start(
     Ok((backend, fake.seed, feed))
 }
 
-// What the Electron app does once for a data folder that holds no account: the scenario's accounts, the sign-ins it saves for them, made-up ones, and its settings.
+// Once for a data folder with no account: the scenario's accounts, made-up saved sign-ins for them, and its settings.
 pub async fn seed(backend: &Backend, seed: Seed) -> Result<(), ApiError> {
     if !backend.accounts().await?.is_empty() {
         return Ok(());

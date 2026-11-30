@@ -21,7 +21,7 @@ use ol_platform_api::{Shell, WebPage};
 use ol_platform_fake::http::status;
 use ol_platform_fake::{FakeShell, OpLog, RecordingHttp};
 use ol_sim::artwork::{REFUSED_KEY_PREFIX, respond, solid_png};
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::FakeVault;
 use time::macros::datetime;
 
@@ -41,8 +41,8 @@ impl Run {
         let scratch = Scratch::new("api-artwork");
         let launchers_dir = scratch.join("launchers");
         ol_sim::lay_down(
-            &oracle("fixtures/dev-only/fake-launchers/all-four"),
-            &oracle("fixtures/launchers"),
+            &testdata("fixtures/dev-only/fake-launchers/all-four"),
+            &testdata("fixtures/launchers"),
             &launchers_dir,
         )
         .unwrap();
@@ -163,7 +163,7 @@ fn a_scan_looks_up_what_it_found_and_ends_as_the_recorded_runs_do_but_for_riots_
         "a scan and four lookups moved the Library"
     );
 
-    // What oracle/l2 records for every run on this scenario: Steam's three pictures for the three games Steam knows.
+    // What the recorded runs give for this scenario: Steam's three pictures for the three games Steam knows.
     for launcher in [LauncherId::Steam, LauncherId::Epic, LauncherId::Battlenet] {
         let game = run.game(launcher);
         let art = game.artwork.expect("a game Steam knows has its pictures");

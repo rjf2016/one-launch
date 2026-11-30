@@ -33,7 +33,6 @@ impl VaultBackend {
     }
 }
 
-// The Electron app's vault:status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VaultHealth {
     pub available: bool,
@@ -267,7 +266,7 @@ impl VaultHealthError {
     }
 }
 
-// Stores a random value under diagnostics.roundtrip, reads it back and deletes it, as the Electron app's Run test does. Answers how long that took.
+// Stores a random value under diagnostics.roundtrip, reads it back and deletes it. Answers how long that took.
 pub fn self_test(
     store: &Store,
     vault: VaultAccess<'_>,

@@ -48,7 +48,7 @@ pub fn is_token_hex(data: &str) -> bool {
         && data.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-// The JSON that is encrypted and stored, byte for byte the Electron app's. It is the session: the caller seals it at once.
+// Byte for byte as earlier versions stored it; it is the session, so the caller seals it at once.
 pub fn serialize_blob(blob: &BattlenetSessionBlob) -> String {
     let text = |text: &str| JsValue::String(JsString::from(text));
     let mut token = JsObject::default();

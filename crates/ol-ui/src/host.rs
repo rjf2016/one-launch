@@ -28,7 +28,6 @@ pub(crate) use dialog::{generated_at, plan_view};
 const TITLE_BAR: f32 = 36.;
 // Its button, the room above and below it, and the line under it.
 const BANNER: f32 = 45.;
-// As often as the Electron app asks how a running job fares.
 const POLL: Duration = Duration::from_millis(150);
 const DONE_BANNER_STAYS: Duration = Duration::from_secs(8);
 
@@ -850,7 +849,7 @@ impl LaunchHost {
     }
 }
 
-// Epic and the Riot Client keep no account list, as in the Electron app.
+// Epic and the Riot Client keep no account list.
 pub(crate) fn can_import(launcher: LauncherId) -> bool {
     matches!(launcher, LauncherId::Steam | LauncherId::Battlenet)
 }

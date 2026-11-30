@@ -129,7 +129,7 @@ pub const DEFAULT_BACKUPS_TO_KEEP: i64 = 20;
 pub const MAX_BACKUPS_TO_KEEP: i64 = 200;
 const MAX_VERSION_LENGTH: usize = 64;
 
-// Why a change of a setting is refused, in the words of the Electron app's settings:set.
+// Worded as the recorded settings:set cases have it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SettingRefusal {
     #[error("value exceeds {MAX_SETTING_LENGTH} characters")]
@@ -158,7 +158,7 @@ impl SettingRefusal {
     }
 }
 
-// The rule of each key, checked in the Electron app's order. The length is counted in UTF-16 units, as a JavaScript string's is.
+// The rules are checked in the recorded order; a length counts UTF-16 units, as a JavaScript string's does.
 pub fn check_setting(key: SettingKey, value: &str) -> Result<(), SettingRefusal> {
     if value.encode_utf16().count() > MAX_SETTING_LENGTH {
         return Err(SettingRefusal::TooLong);
@@ -386,9 +386,9 @@ mod tests {
     }
 
     #[test]
-    fn the_keys_are_the_ones_the_electron_app_stores() {
+    fn the_keys_are_the_ones_the_recorded_settings_hold() {
         for file in ["settings-non-defaults.json", "settings-defaults.json"] {
-            let path = ol_testkit::oracle(&format!("fixtures/settings/{file}"));
+            let path = ol_testkit::testdata(&format!("fixtures/settings/{file}"));
             let recorded: serde_json::Value =
                 serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
             let recorded: Vec<&str> = recorded

@@ -98,7 +98,7 @@ pub fn parse_app_manifest(text: &str) -> Result<SteamAppManifest, ManifestError>
     })
 }
 
-// The Electron app tests the flags as a 32-bit number, so a bit above the 32nd never counts.
+// The flags are tested as a 32-bit number, so a bit above the 32nd never counts.
 const fn low_bits(state_flags: i64) -> i64 {
     state_flags & 0xffff_ffff
 }

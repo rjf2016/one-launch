@@ -17,7 +17,7 @@ use ol_api::{ApiError, Backend, StartLaunch};
 use ol_model::{JobState, JobStepStatus, LaunchJob, LauncherId, SwitchPlan};
 use ol_sim::FakeLaunchers;
 use ol_testkit::vectors::sha256_hex;
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::FakeVault;
 use serde_json::{Value, json};
 use time::macros::datetime;
@@ -90,7 +90,7 @@ impl Fakes {
 }
 
 fn scenario() -> Value {
-    let file = oracle(SCENARIO).join("scenario.json");
+    let file = testdata(SCENARIO).join("scenario.json");
     serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
 }
 
@@ -121,7 +121,7 @@ fn fixture_value(section: &str, key: &str) -> String {
 }
 
 fn fixture_settings() -> Vec<u8> {
-    fs::read(oracle("fixtures/launchers/epic/GameUserSettings.ini")).unwrap()
+    fs::read(testdata("fixtures/launchers/epic/GameUserSettings.ini")).unwrap()
 }
 
 // The scenario all-four laid down in a scratch folder, with its accounts and saved sign-ins seeded and its launchers scanned.
@@ -129,8 +129,8 @@ fn fakes(knobs: Option<&Value>) -> Fakes {
     let scratch = Scratch::new("api-epic");
     let launchers_dir = scratch.join("launchers");
     ol_sim::lay_down(
-        &oracle(SCENARIO),
-        &oracle("fixtures/launchers"),
+        &testdata(SCENARIO),
+        &testdata("fixtures/launchers"),
         &launchers_dir,
     )
     .unwrap();
@@ -274,7 +274,7 @@ fn sealed_by_the_stand_in(text: &str) -> Vec<u8> {
 fn a_scan_finds_epics_game_and_the_launcher_says_who_signed_in_here() {
     let fakes = fakes(None);
     let recorded: Value =
-        serde_json::from_str(&fs::read_to_string(oracle("l2/expected/play-epic.json")).unwrap())
+        serde_json::from_str(&fs::read_to_string(testdata("l2/expected/play-epic.json")).unwrap())
             .unwrap();
     let recorded = recorded["final"]["db"]["tables"]["games"]
         .as_array()

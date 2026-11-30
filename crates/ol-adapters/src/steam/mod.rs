@@ -94,7 +94,7 @@ impl Timing {
     }
 }
 
-// A length of time as the Electron app writes it into a sentence: 30, 1.5, 0.5.
+// A length of time as a sentence writes it: 30, 1.5, 0.5.
 pub fn in_units(duration: Duration, unit: Duration) -> String {
     format!("{}", duration.as_millis() as f64 / unit.as_millis() as f64)
 }

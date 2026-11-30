@@ -11,7 +11,7 @@ const NOT_A_LEVEL: &str = "a level other than the four, which the Rust type rule
 const NOT_FINITE: &str = "NaN or Infinity, which a serde_json value cannot hold";
 const NO_DEPTH: &str = "a depth that is not a whole number, which the Rust type rules out";
 const JS_ONLY: &str = "a JavaScript value a serde_json value has no form for (a cycle, a shared object, bytes, a function, a symbol, a bigint, a Map, a typed array, a boxed string, a Date or a getter)";
-const AS_WRITTEN: &str = "a name is also masked as it was written, where its lower case folds to something else (İ): the Electron app leaves it unmasked";
+const AS_WRITTEN: &str = "a name is also masked as it was written, where its lower case folds to something else (İ): the recording leaves it unmasked";
 const PROTO: &str = "JavaScript's copy drops an own __proto__ key; Rust keeps it, and redacts what is under it like any other field";
 
 fn names(arg: &Value) -> AccountNames {
@@ -216,7 +216,7 @@ fn format_line_vectors() {
 }
 
 #[test]
-fn a_cut_through_a_surrogate_pair_writes_what_the_electron_file_holds() {
+fn a_cut_through_a_surrogate_pair_writes_what_the_recorded_file_holds() {
     let vectors = Vectors::load("l1/core/formatLine.json");
     let case = vectors
         .cases
@@ -232,7 +232,7 @@ fn a_cut_through_a_surrogate_pair_writes_what_the_electron_file_holds() {
         .collect();
     let on_disk = String::from_utf16_lossy(&units);
     let Answer::Out(Value::String(line)) = format_line_case(case) else {
-        panic!("the case can be put to the port");
+        panic!("the case can be put to the code");
     };
     assert_eq!(line, on_disk);
     assert!(line.contains("\u{fffd}\u{2026} [1 more characters]"));

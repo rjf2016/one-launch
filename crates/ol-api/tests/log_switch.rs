@@ -21,7 +21,7 @@ use ol_model::{JobState, LaunchJob, LauncherId, SettingKey};
 use ol_platform_api::CancelToken;
 use ol_platform_fake::{FakeClock, RecordingClipboard};
 use ol_sim::FakeLaunchers;
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use ol_vault::{FakeVault, Vault};
 use serde_json::{Value, json};
 use time::macros::datetime;
@@ -31,7 +31,7 @@ const SCENARIO: &str = "fixtures/dev-only/fake-launchers/all-four";
 const WAIT: Duration = Duration::from_secs(10);
 const A_JOB: Duration = Duration::from_secs(120);
 const TYPED: [&str; 3] = ["Persona One again", "Gordon Renamed", "placeholder-pw-1"];
-// The redaction leaves these alone on purpose, as the Electron app's does: they name nobody.
+// The redaction leaves these alone on purpose: they name nobody.
 const NOT_A_NAME: [&str; 4] = ["main", "alt", "true", "false"];
 
 struct OnTheClock(Arc<FakeClock>);
@@ -249,9 +249,10 @@ fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
 
 // What must never be written, read off the fixtures, the scenario, what the fake launchers made up during the run and what the stand-in vault sealed.
 fn secrets(scratch: &Scratch, fake: &FakeLaunchers) -> Vec<String> {
-    let scenario: Value =
-        serde_json::from_str(&fs::read_to_string(oracle(SCENARIO).join("scenario.json")).unwrap())
-            .unwrap();
+    let scenario: Value = serde_json::from_str(
+        &fs::read_to_string(testdata(SCENARIO).join("scenario.json")).unwrap(),
+    )
+    .unwrap();
     let mut found: Vec<String> = TYPED.iter().map(|typed| (*typed).to_owned()).collect();
     found.extend(FOLDER_WORDS.map(str::to_owned));
     found.push(scratch.path().to_string_lossy().into_owned());
@@ -294,7 +295,7 @@ fn secrets(scratch: &Scratch, fake: &FakeLaunchers) -> Vec<String> {
     found.extend(["fresh-blob", "placeholder-refresh", "blob-for-"].map(str::to_owned));
 
     let fixture =
-        |relative: &str| fs::read_to_string(oracle("fixtures/launchers").join(relative)).unwrap();
+        |relative: &str| fs::read_to_string(testdata("fixtures/launchers").join(relative)).unwrap();
     for line in fixture("steam/loginusers.vdf").lines() {
         let line = line.trim();
         if line.starts_with("\"AccountName\"") || line.starts_with("\"PersonaName\"") {
@@ -445,8 +446,8 @@ fn launch_dir(scratch: &Scratch) -> PathBuf {
 fn a_whole_run_on_each_launcher_leaves_no_secret_in_the_log() {
     let scratch = Scratch::new("api-log-switch");
     ol_sim::lay_down(
-        &oracle(SCENARIO),
-        &oracle("fixtures/launchers"),
+        &testdata(SCENARIO),
+        &testdata("fixtures/launchers"),
         &launch_dir(&scratch),
     )
     .unwrap();
@@ -467,7 +468,7 @@ fn a_whole_run_on_each_launcher_leaves_no_secret_in_the_log() {
     let elsewhere = "2026-11-07T03-23-28.574Z";
     let copied = data.join("backups").join("steam").join(elsewhere);
     fs::create_dir_all(copied.join("config")).unwrap();
-    let fixture = oracle("fixtures/data-folder/backups/steam").join(elsewhere);
+    let fixture = testdata("fixtures/data-folder/backups/steam").join(elsewhere);
     for file in ["manifest.json", r"config\loginusers.vdf"] {
         fs::copy(fixture.join(file), copied.join(file)).unwrap();
     }
@@ -676,14 +677,14 @@ fn a_whole_run_on_each_launcher_leaves_no_secret_in_the_log() {
 
     run.backend.shut_down();
     fs::copy(
-        oracle("fixtures/journal/switch-before-writes.json"),
+        testdata("fixtures/journal/switch-before-writes.json"),
         data.join("switch.json"),
     )
     .unwrap();
     let run = start(&scratch, &logger);
     run.backend.shut_down();
     fs::copy(
-        oracle("fixtures/journal/switch.json.unreadable"),
+        testdata("fixtures/journal/switch.json.unreadable"),
         data.join("switch.json"),
     )
     .unwrap();
@@ -878,7 +879,12 @@ fn a_whole_run_on_each_launcher_leaves_no_secret_in_the_log() {
 fn a_launcher_that_is_not_installed_is_said_at_debug_and_nothing_else() {
     let scratch = Scratch::new("api-log-absent");
     let launchers = launch_dir(&scratch);
-    ol_sim::lay_down(&oracle(SCENARIO), &oracle("fixtures/launchers"), &launchers).unwrap();
+    ol_sim::lay_down(
+        &testdata(SCENARIO),
+        &testdata("fixtures/launchers"),
+        &launchers,
+    )
+    .unwrap();
     let file = launchers.join("scenario.json");
     let mut scenario: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     scenario["installed"] = json!(["steam", "epic", "battlenet"]);
@@ -888,7 +894,7 @@ fn a_launcher_that_is_not_installed_is_said_at_debug_and_nothing_else() {
     let snapshot = data_dir(&scratch).join("backups").join("riot").join(id);
     fs::create_dir_all(&snapshot).unwrap();
     fs::copy(
-        oracle("fixtures/data-folder/backups/riot")
+        testdata("fixtures/data-folder/backups/riot")
             .join(id)
             .join("manifest.json"),
         snapshot.join("manifest.json"),
@@ -917,8 +923,8 @@ fn a_launcher_that_is_not_installed_is_said_at_debug_and_nothing_else() {
 fn a_switch_that_panics_ends_as_failed_and_leaves_its_snapshot_to_the_next_start() {
     let scratch = Scratch::new("api-switch-panic");
     ol_sim::lay_down(
-        &oracle(SCENARIO),
-        &oracle("fixtures/launchers"),
+        &testdata(SCENARIO),
+        &testdata("fixtures/launchers"),
         &launch_dir(&scratch),
     )
     .unwrap();

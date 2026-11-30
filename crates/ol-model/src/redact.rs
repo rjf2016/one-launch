@@ -61,7 +61,7 @@ const fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-// JavaScript's Canonicalize for a case-insensitive pattern without the u flag, which the Electron app's name pattern used.
+// JavaScript's Canonicalize for a case-insensitive pattern without the u flag, which the name pattern relies on.
 fn canonical(c: char) -> char {
     if c.len_utf16() > 1 {
         return c;
@@ -108,7 +108,7 @@ impl AccountNames {
         bucket.insert(at, Name { units, chars, mask });
     }
 
-    // A name whose lower case does not fold back to its own fold (İ, ẞ, the Kelvin, Ohm and Angstrom signs, ϴ) is also held as written, which the Electron app missed.
+    // A name whose lower case does not fold back to its own fold (İ, ẞ, the Kelvin, Ohm and Angstrom signs, ϴ) is also held as written.
     fn insert_both(&mut self, written: &str, lower: &str, mask: &'static str) {
         self.insert(folded(lower), mask);
         let as_written = folded(written);
@@ -204,7 +204,7 @@ where
         .add(names);
 }
 
-// Beyond the Electron app; long enough not to be mistaken for a count.
+// Only an id long enough not to be mistaken for a count is masked.
 pub fn register_account_ids<I>(ids: I)
 where
     I: IntoIterator,

@@ -1,4 +1,4 @@
-// The internet of a run on fake launchers, answered in this process. Steam's searches answer the name asked as a game of its own, except for Riot's games, which Steam does not sell; Steam's image servers and SteamGridDB's answer every picture with a small PNG of one colour, taken from the address; the SteamGridDB API answers from the recordings in oracle/fixtures/external/steamgriddb; Steam's store API, asked only when the image servers have no cover, which here they always have, answers 404. Nothing here opens a socket.
+// The internet of a run on fake launchers, answered in this process. Steam's searches answer the name asked as a game of its own, except for Riot's games, which Steam does not sell; Steam's image servers and SteamGridDB's answer every picture with a small PNG of one colour, taken from the address; the SteamGridDB API answers from the recorded SteamGridDB answers; Steam's store API, asked only when the image servers have no cover, which here they always have, answers 404. Nothing here opens a socket.
 
 use ol_formats::riot::products::PRODUCTS;
 use ol_platform_api::http::{HttpError, HttpRequest, HttpResponse, KEY_HEADER};
@@ -97,7 +97,7 @@ fn percent_decoded(text: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
-// The Electron app's simulator hashes the same way, so a game gets the same made-up id and colour in both.
+// Hashed so a game gets the same made-up id and colour as in the recordings.
 fn hash(text: &str) -> u32 {
     let mut hash: u32 = 2_166_136_261;
     for letter in text.chars() {
@@ -214,9 +214,9 @@ mod tests {
         }
     }
 
-    // The Electron app's simulator hashes with FNV-1a over UTF-16 units; these are that hash's published sums.
+    // The published FNV-1a sums of these strings.
     #[test]
-    fn a_name_hashes_as_in_the_electron_apps_simulator() {
+    fn a_name_hashes_to_the_published_fnv_1a_sums() {
         assert_eq!(hash(""), 2_166_136_261);
         assert_eq!(hash("a"), 0xe40c_292c);
         assert_eq!(hash("foobar"), 0xbf9c_f968);

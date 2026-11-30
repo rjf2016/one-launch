@@ -1,7 +1,5 @@
 #![forbid(unsafe_code)]
 
-// `--data-dir=` as the installed Electron app reads it, held to the recorded cases of dataDirFromArgv.
-
 use ol_services::data_dir_flag::{DataDirFlagError, data_dir_from_args};
 use ol_testkit::vectors::{Answer, UNPAIRED, run};
 use serde_json::{Value, json};
@@ -29,7 +27,7 @@ fn every_recorded_case_of_data_dir_from_argv() {
 }
 
 #[test]
-fn a_flag_that_names_nothing_usable_is_refused_in_the_electron_words() {
+fn a_flag_that_names_nothing_usable_is_refused_in_fixed_words() {
     assert_eq!(
         data_dir_from_args(&["x.exe", r"--data-dir=D:\a", r"--data-dir=D:\b"]),
         Err(DataDirFlagError::MoreThanOnce)

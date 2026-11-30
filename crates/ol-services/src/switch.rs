@@ -306,7 +306,6 @@ pub struct SwitchOptions<'a> {
     pub log: &'a Log,
 }
 
-// The Electron app names a switch's lines after its launcher, all but Steam's.
 fn line(launcher: LauncherId, what: &str) -> String {
     match launcher {
         LauncherId::Steam => what.to_owned(),

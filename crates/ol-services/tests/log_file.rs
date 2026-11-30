@@ -103,7 +103,7 @@ fn a_rotation_cut_short_after_the_live_file_moved_is_finished_by_the_next() {
 }
 
 #[test]
-fn the_default_limits_are_the_electron_apps() {
+fn the_default_limits_are_one_mib_and_five_files() {
     let options = LogOptions::default();
     assert_eq!((options.max_bytes, options.keep), (1024 * 1024, 5));
     assert_eq!(options.level, LogLevel::Info);

@@ -75,7 +75,6 @@ pub fn last_played(game: &Game) -> Option<&str> {
     }
 }
 
-// Names compare by their lower-cased characters; the Electron app compares them by the rules of the system language.
 pub fn visible(
     games: &[LibraryGame],
     query: &str,
@@ -120,7 +119,7 @@ pub fn caption(game: &Game, now: SystemTime) -> String {
     }
 }
 
-// English always, in the words the Electron app shows on a PC set to English.
+// English always, whatever the system language.
 pub fn relative(at: &str, now: SystemTime) -> Option<String> {
     let then = OffsetDateTime::parse(at, &Rfc3339).ok()?;
     let ahead = then - OffsetDateTime::from(now);
@@ -156,7 +155,7 @@ pub enum HourClock {
     TwentyFour,
 }
 
-// English words always, with the clock of the regional settings (`triage.toml` X-02); `offset_of` gives seconds east of UTC for a moment.
+// English words always, with the clock of the regional settings; `offset_of` gives seconds east of UTC for a moment.
 pub fn date_time(
     at: &str,
     offset_of: impl Fn(i64) -> Option<i32>,
@@ -209,7 +208,7 @@ fn clock_time(local: &OffsetDateTime, clock: HourClock, seconds: bool) -> String
     }
 }
 
-// Halves go up, as the Electron app rounds them: -1.5 is -1.
+// Halves go up, unlike f64::round: -1.5 is -1.
 fn half_up(value: f64) -> f64 {
     (value + 0.5).floor()
 }
@@ -351,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn a_time_reads_as_the_electron_app_words_it() {
+    fn a_time_reads_as_minutes_hours_or_days_ago() {
         let ago = |seconds: u64| {
             let at = OffsetDateTime::from(now() - Duration::from_secs(seconds));
             relative(&ol_store::iso_timestamp(at), now()).unwrap()

@@ -316,7 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn std_utils_comes_from_the_package_the_oracle_names() {
+    fn std_utils_comes_from_the_package_upstream_names() {
         let tools = tools().unwrap();
         let npm = tools
             .tools
@@ -449,7 +449,7 @@ mod tests {
                 with(tool("other", "other.tgz", "tar", Some("package/x"))),
             ),
             (
-                "a bundle the oracle does not name",
+                "a bundle upstream does not name",
                 renamed(1, "nsis-resources-3.4.2", "nsis-resources-3.4.2.7z"),
             ),
             ("a bundle missing", good().into_iter().skip(1).collect()),

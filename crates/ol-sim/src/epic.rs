@@ -45,7 +45,7 @@ struct State {
     servers: HashMap<String, String>,
     // The sessions this launcher made up, by fingerprint, which the next start of the fake machine reads back.
     issued: Map<String, Value>,
-    // One count for log headers and new sessions, as the Electron app's simulator keeps it.
+    // One count for log headers and new sessions, as the recordings have it.
     counter: u32,
 }
 

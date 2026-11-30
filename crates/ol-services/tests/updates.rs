@@ -27,7 +27,7 @@ const SIZE_FORMS: [&str; 6] = [
 ];
 
 const SIZE_FORM_REASON: &str =
-    "triage X-19: the size is plain decimal digits only, so the port refuses this form";
+    "the size is plain decimal digits only, so this parser refuses this form";
 
 struct Pair {
     signing: SigningKey,
@@ -211,7 +211,7 @@ fn every_recorded_manifest_gets_the_recorded_answer() {
             assert_eq!(
                 case.out().expect("a recorded answer")["ok"],
                 true,
-                "{}: the Electron app accepts this size form",
+                "{}: the recording accepts this size form",
                 case.id
             );
             assert_eq!(
@@ -542,9 +542,9 @@ fn pins_only_well_formed_ed25519_keys_whose_ids_match_their_bytes() {
 }
 
 #[test]
-fn pins_exactly_the_release_keys_the_oracle_names_in_its_order() {
+fn pins_exactly_the_recorded_release_keys_in_their_order() {
     let recorded: Value = serde_json::from_str(
-        &std::fs::read_to_string(ol_testkit::oracle("fixtures/updates/README-keys.json"))
+        &std::fs::read_to_string(ol_testkit::testdata("fixtures/updates/README-keys.json"))
             .expect("the key list is read"),
     )
     .expect("the key list is JSON");

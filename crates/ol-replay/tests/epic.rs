@@ -4,7 +4,7 @@
 
 use ol_replay::check::{check, recorded};
 use ol_replay::{Replay, Setup};
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use serde_json::{Value, json};
 use time::macros::datetime;
 
@@ -37,8 +37,8 @@ fn recovery() {
 fn registry_after(steps: Value) -> Value {
     let scratch = Scratch::new("replay-crash");
     let setup = Setup {
-        scenarios: &oracle("fixtures/dev-only/fake-launchers"),
-        fixtures: &oracle("fixtures/launchers"),
+        scenarios: &testdata("fixtures/dev-only/fake-launchers"),
+        fixtures: &testdata("fixtures/launchers"),
         scratch: scratch.path(),
         version: "9.8.7",
         clock: datetime!(2026-11-06 16:46:23 UTC),

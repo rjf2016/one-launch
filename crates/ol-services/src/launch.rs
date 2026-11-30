@@ -860,7 +860,7 @@ pub fn abandon(finished: FinishedJob, changed: &dyn Fn(&LaunchJob)) {
 #[cfg(test)]
 mod tests {
     use ol_model::LauncherId;
-    use ol_testkit::{Scratch, oracle};
+    use ol_testkit::{Scratch, testdata};
     use ol_vault::FakeVault;
     use time::macros::datetime;
 
@@ -882,8 +882,8 @@ mod tests {
         let launchers_dir = scratch.join("launchers");
         let data_dir = scratch.join("data");
         ol_sim::lay_down(
-            &oracle("fixtures/dev-only/fake-launchers/all-four"),
-            &oracle("fixtures/launchers"),
+            &testdata("fixtures/dev-only/fake-launchers/all-four"),
+            &testdata("fixtures/launchers"),
             &launchers_dir,
         )
         .unwrap();

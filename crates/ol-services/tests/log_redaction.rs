@@ -5,12 +5,12 @@ use std::sync::LazyLock;
 use ol_model::LogLevel;
 use ol_model::redact::AccountNames;
 use ol_services::log::redact::{MAX_TEXT_LENGTH, format_line, redact_string};
-use ol_testkit::oracle;
+use ol_testkit::testdata;
 use ol_testkit::vectors::{Vectors, plain};
 use regex::Regex;
 use serde_json::{Value, json};
 
-// Values of each shape, taken from the oracle's own files.
+// Values of each shape, taken from the recorded test data.
 struct Shapes {
     steam_id: String,
     uuid_upper: String,
@@ -34,7 +34,7 @@ fn found(pattern: &str, text: &str) -> String {
     Regex::new(pattern)
         .unwrap()
         .find(text)
-        .expect("the oracle's text has the value")
+        .expect("the recorded text has the value")
         .as_str()
         .to_owned()
 }
@@ -43,7 +43,7 @@ static SHAPES: LazyLock<Shapes> = LazyLock::new(|| {
     let vectors = Vectors::load("l1/core/redactString.json");
     let scenario: Value = serde_json::from_str(
         &std::fs::read_to_string(
-            oracle("fixtures/dev-only/fake-launchers/all-four").join("scenario.json"),
+            testdata("fixtures/dev-only/fake-launchers/all-four").join("scenario.json"),
         )
         .unwrap(),
     )
@@ -59,7 +59,7 @@ static SHAPES: LazyLock<Shapes> = LazyLock::new(|| {
         jwt: found(r"eyJ\S+", &vector_text(&vectors, "jwt")),
         epic_id: scenario["onDisk"]["epic"].as_str().unwrap().to_owned(),
         token: token.strip_prefix("binary:").unwrap().to_owned(),
-        blob: std::fs::read_to_string(oracle("fixtures/launchers/epic/GameUserSettings.ini"))
+        blob: std::fs::read_to_string(testdata("fixtures/launchers/epic/GameUserSettings.ini"))
             .unwrap()
             .lines()
             .find_map(|line| line.strip_prefix("Data="))

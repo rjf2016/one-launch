@@ -6,7 +6,7 @@ use std::time::Duration;
 use ol_model::LogLevel;
 use ol_services::log::{LogOptions, Logger};
 use ol_services::window::{AfterPlay, CloseAction, QuitAnswer, WindowLog};
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -21,7 +21,7 @@ fn lines(logger: &Logger) -> Vec<String> {
 
 fn job_id() -> String {
     let journal: serde_json::Value = serde_json::from_str(
-        &fs::read_to_string(oracle("fixtures/journal/switch-before-writes.json")).unwrap(),
+        &fs::read_to_string(testdata("fixtures/journal/switch-before-writes.json")).unwrap(),
     )
     .unwrap();
     journal["jobId"].as_str().unwrap().to_owned()

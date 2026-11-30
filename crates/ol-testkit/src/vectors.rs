@@ -28,7 +28,7 @@ pub enum Expected {
 
 impl Vectors {
     pub fn load(relative: &str) -> Self {
-        let path = crate::oracle(relative);
+        let path = crate::testdata(relative);
         let text = fs::read_to_string(&path).expect("the vector file could not be read");
         let root: Value = serde_json::from_str(&without_unpaired_escapes(&text))
             .unwrap_or_else(|error| panic!("testdata/{relative} is not JSON: {error}"));
@@ -79,7 +79,7 @@ impl Case {
     }
 }
 
-// What the port answered for one case, or why the case cannot be put to it.
+// What the code under test answered for one case, or why the case cannot be put to it.
 pub enum Answer {
     Out(Value),
     Error(Value),
@@ -165,7 +165,7 @@ pub fn bytes(arg: &Value) -> Vec<u8> {
     panic!("not bytes: {arg}");
 }
 
-// Text as the Electron app decodes a file it read: a BOM stays, and a byte that is not UTF-8 becomes U+FFFD.
+// Text as a launcher file is decoded: a BOM stays, and a byte that is not UTF-8 becomes U+FFFD.
 pub fn text(arg: &Value) -> String {
     match plain(arg) {
         Value::String(text) => text,

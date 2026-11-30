@@ -10,7 +10,7 @@ const SAFE_USER_FOLDERS: [&str; 4] = ["someone", "placeholder", "public", "defau
 
 // Cargo.lock is all checksums.
 const LOCK: &str = "Cargo.lock";
-// The oracle's ids, sessions and profile paths are made up but shaped like real ones, and it was scanned when it was captured.
+// The test data's ids, sessions and profile paths are made up but shaped like real ones.
 const SEALED: &str = "testdata/";
 const NEVER_MADE_UP: [&str; 3] = ["private-key", "github-token", "authorization"];
 
@@ -547,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn in_the_oracle_only_what_is_never_made_up_is_reported() {
+    fn in_the_test_data_only_what_is_never_made_up_is_reported() {
         let scanner = Scanner::new(BTreeSet::new());
         let sealed = |line: &str| -> Vec<&'static str> {
             scanner
@@ -595,9 +595,9 @@ mod tests {
             assert!(problem.starts_with("notes/ghs_…"), "{problem}");
             assert!(!problem.contains(&token) && !problem.contains(&hex));
         }
-        let in_the_oracle = check(&[format!("testdata/{token}/acct_{hex}_grid.png")]).unwrap();
-        assert_eq!(in_the_oracle.len(), 1, "{in_the_oracle:?}");
-        assert!(in_the_oracle[0].contains(&hex) && !in_the_oracle[0].contains(&token));
+        let in_the_test_data = check(&[format!("testdata/{token}/acct_{hex}_grid.png")]).unwrap();
+        assert_eq!(in_the_test_data.len(), 1, "{in_the_test_data:?}");
+        assert!(in_the_test_data[0].contains(&hex) && !in_the_test_data[0].contains(&token));
     }
 
     #[test]

@@ -1,13 +1,13 @@
 #![forbid(unsafe_code)]
 
-// Every case of oracle/l1 for settings:set whose key and value are text, put to the rule of each key. The others are refused by the shape of the call, which the Rust types rule out.
+// Every recorded settings:set case whose key and value are text; the Rust types rule out the others.
 
 use ol_model::{SettingKey, check_setting};
 use ol_testkit::vectors::{Vectors, plain};
 use serde_json::Value;
 
 #[test]
-fn every_refusal_of_a_text_value_is_the_electron_apps() {
+fn every_refusal_of_a_text_value_is_the_recorded_one() {
     let vectors = Vectors::load("l1/core/ipc.settings-set.json");
     let (mut checked, mut unknown_keys, mut by_shape) = (0, 0, 0);
     let mut failures = Vec::new();

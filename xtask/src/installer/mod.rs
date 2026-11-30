@@ -88,11 +88,11 @@ pub fn run(args: &[String]) -> Result<()> {
     let templates = stage::tree(&layout.root.join(stage::TEMPLATES))?;
     let problems = stage::tree_differences(
         &templates,
-        &stage::tree(&layout.root.join(stage::ORACLE_TEMPLATES))?,
+        &stage::tree(&layout.root.join(stage::UPSTREAM_TEMPLATES))?,
     );
     let include_problems = stage::include_problems(
         &fs::read(layout.root.join(stage::INCLUDE))?,
-        &fs::read(layout.root.join(stage::ORACLE_INCLUDE))?,
+        &fs::read(layout.root.join(stage::UPSTREAM_INCLUDE))?,
     );
     if !problems.is_empty() || !include_problems.is_empty() {
         bail!("{}", [problems, include_problems].concat().join("\n"));

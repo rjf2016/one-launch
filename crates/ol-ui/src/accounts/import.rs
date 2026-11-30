@@ -268,7 +268,7 @@ impl AccountsView {
         self.reload(cx);
     }
 
-    // Allowed while an import runs, as in the Electron app.
+    // Allowed while an import runs.
     fn close_import(&mut self, cx: &mut Context<Self>) {
         self.return_to = None;
         if self.import.take().is_some() {

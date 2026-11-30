@@ -1,4 +1,4 @@
-// The plan of a Battle.net switch: everything the real switch would read, and every change it would make, in the Electron app's own words. Nothing here changes anything. A saved sign-in is opened once, for the name of the registry value it goes under, and dropped.
+// Read-only: a saved sign-in is opened once, for the name of its registry value, and dropped.
 
 use ol_formats::battlenet::config::plan_saved_account_names;
 use ol_formats::battlenet::session::{describe_token, parse_blob, short_fingerprint};

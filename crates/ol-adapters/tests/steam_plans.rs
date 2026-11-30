@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Dry-run plans held against oracle/tests/goldens: what the Electron app's Steam adapter answered in its own tests. The account of each call comes from the golden; the test here only builds the machine those tests ran on, a Steam folder with the fixture's loginusers.vdf, the registry values a Steam install leaves, automatic sign-in on and the short waits.
+// Dry-run plans held against the recorded goldens, on the machine they ran on.
 
 use std::fs;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use ol_platform_fake::{
 use ol_runtime::TimingOverrides;
 use ol_sim::SteamSim;
 use ol_testkit::vectors::difference;
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -33,7 +33,7 @@ struct World {
 }
 
 fn read_json(relative: &str) -> Value {
-    serde_json::from_str(&fs::read_to_string(oracle(relative)).unwrap()).unwrap()
+    serde_json::from_str(&fs::read_to_string(testdata(relative)).unwrap()).unwrap()
 }
 
 fn world() -> World {
@@ -43,7 +43,7 @@ fn world() -> World {
     fs::create_dir_all(steam_dir.join("config")).unwrap();
     fs::write(steam_dir.join("steam.exe"), b"").unwrap();
     fs::copy(
-        oracle("fixtures/launchers/steam/loginusers.vdf"),
+        testdata("fixtures/launchers/steam/loginusers.vdf"),
         steam_dir.join("config").join("loginusers.vdf"),
     )
     .unwrap();
@@ -151,7 +151,6 @@ fn without_root(value: &mut Value, root: &str) {
     }
 }
 
-// Puts each dry-run call of a golden to the port, on the machine `before` has prepared for that call.
 fn check(golden: &str, before: &[&dyn Fn(&mut World)]) {
     let recorded = read_json(&format!("tests/goldens/{golden}.json"));
     let calls = recorded["calls"].as_array().unwrap();

@@ -10,7 +10,7 @@ use ol_services::backup::{BackupFile, BackupService, SnapshotRequest};
 use ol_services::data_folder::{Kept, keep_for_rollback, keep_for_rollback_waiting, rollback_dir};
 use ol_services::doctor::{VaultState, examine};
 use ol_store::{Store, database_backups_dir, database_path};
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::{FakeVault, local_state_path};
 use serde_json::Map;
 use time::macros::datetime;
@@ -18,7 +18,7 @@ use time::macros::datetime;
 const LOCAL_STATE: &[u8] = b"{\"os_crypt\":{\"encrypted_key\":\"stand-in\"}}";
 
 fn electron_folder() -> Scratch {
-    let scratch = Scratch::with_copy_of("takeover", &oracle("fixtures/data-folder"));
+    let scratch = Scratch::with_copy_of("takeover", &testdata("fixtures/data-folder"));
     let key = local_state_path(scratch.path());
     fs::create_dir_all(key.parent().unwrap()).unwrap();
     fs::write(key, LOCAL_STATE).unwrap();
@@ -106,7 +106,7 @@ fn a_folder_without_a_database_gets_the_mark_alone() {
 
 #[test]
 fn a_database_without_a_key_is_kept_alone() {
-    let scratch = Scratch::with_copy_of("takeover", &oracle("fixtures/data-folder"));
+    let scratch = Scratch::with_copy_of("takeover", &testdata("fixtures/data-folder"));
     assert_eq!(keep_for_rollback(scratch.path()).unwrap(), Kept::Now(1));
     assert_eq!(names(&rollback_dir(scratch.path())), ["onelaunch.db"]);
 }
@@ -114,7 +114,7 @@ fn a_database_without_a_key_is_kept_alone() {
 #[cfg(windows)]
 #[test]
 fn a_link_or_a_folder_in_a_file_s_place_is_not_followed() {
-    let scratch = Scratch::with_copy_of("takeover", &oracle("fixtures/data-folder"));
+    let scratch = Scratch::with_copy_of("takeover", &testdata("fixtures/data-folder"));
     let away = scratch.join("away");
     fs::create_dir_all(&away).unwrap();
     fs::write(away.join("Local State"), LOCAL_STATE).unwrap();
@@ -127,7 +127,7 @@ fn a_link_or_a_folder_in_a_file_s_place_is_not_followed() {
     assert_eq!(keep_for_rollback(scratch.path()).unwrap(), Kept::Now(1));
     assert_eq!(names(&rollback_dir(scratch.path())), ["onelaunch.db"]);
 
-    let inside = Scratch::with_copy_of("takeover", &oracle("fixtures/data-folder"));
+    let inside = Scratch::with_copy_of("takeover", &testdata("fixtures/data-folder"));
     let key = local_state_path(inside.path());
     junction(&key, &away);
     assert_eq!(keep_for_rollback(inside.path()).unwrap(), Kept::Now(1));
@@ -151,7 +151,7 @@ fn a_copy_that_fails_every_try_is_marked_as_not_kept_and_never_made_later() {
     let kept = rollback_dir(scratch.path());
     assert_eq!(names(&kept), ["not-kept"]);
     assert!(fs::read(kept.join("not-kept")).unwrap().is_empty());
-    let mut expected = names(&oracle("fixtures/data-folder/backups"));
+    let mut expected = names(&testdata("fixtures/data-folder/backups"));
     expected.push("takeover/".to_owned());
     expected.push("takeover/not-kept".to_owned());
     expected.sort();

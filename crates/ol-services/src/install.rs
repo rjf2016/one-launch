@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use crate::win32;
 
-// electron-builder names the installer's key UUIDv5(appId, its own namespace).
+// The key earlier versions' installer made, UUIDv5(appId, electron-builder's namespace), so an existing install is found.
 pub const INSTALLER_GUID: &str = "37275e3e-77ba-54aa-bc32-31551d28dc0d";
 pub const INSTALL_REGISTRY_KEY: &str = r"Software\37275e3e-77ba-54aa-bc32-31551d28dc0d";
 pub const INSTALL_LOCATION_VALUE: &str = "InstallLocation";
@@ -113,7 +113,7 @@ impl AutostartError {
     }
 }
 
-// Where the data folder came from. `Env` is the Electron development run's environment variable, which this app does not read.
+// `Env` stands for an environment variable this app does not read; only recorded cases use it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DataDirSource {
     Default,

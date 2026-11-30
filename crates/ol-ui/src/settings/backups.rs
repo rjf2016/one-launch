@@ -44,7 +44,7 @@ struct Restoring {
     snapshot: BackupSnapshot,
     busy: bool,
     error: Option<SharedString>,
-    // Cancel leads until Tab moves the ring, as the Electron app's dialog puts the keyboard on its first button.
+    // Cancel leads until Tab moves the ring: the dialog puts the keyboard on its first button.
     restore_leads: bool,
     appeared: Appeared,
 }
@@ -149,7 +149,7 @@ fn restored_line(result: &RestoreResult) -> String {
 }
 
 impl SettingsView {
-    // As the Electron app mounts the panel afresh: every section folded, no restore's answer from before, and every list read.
+    // The panel as if mounted afresh: every section folded, no restore's answer from before, and every list read.
     pub(super) fn enter_backups(&mut self, cx: &mut Context<Self>) {
         let backups = &mut self.backups;
         backups.visit += 1;
@@ -259,7 +259,7 @@ impl SettingsView {
         self.backups.dialog.is_some()
     }
 
-    // As the Electron app's backdrop does, also while the restore runs: its answer still comes to the page.
+    // Closes also while the restore runs: its answer still comes to the page.
     fn close_restore(&mut self, cx: &mut Context<Self>) {
         if self.backups.dialog.take().is_some() {
             cx.notify();
@@ -813,7 +813,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sizes_and_counts_read_as_the_electron_app_writes_them() {
+    fn sizes_and_counts_read_in_fixed_words() {
         assert_eq!(size(875), "875 B");
         assert_eq!(size(2048), "2.0 KB");
         assert_eq!(size(1023), "1023 B");

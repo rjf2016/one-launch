@@ -5,7 +5,7 @@ use ol_platform_api::{ProcessError, RegistryError, ShellError};
 use ol_runtime::Aborted;
 use thiserror::Error;
 
-// Why a launcher adapter could not do what it was asked. The codes are the Electron app's, which the interface acts on.
+// The UI acts on the codes, so they stay as they are.
 #[derive(Clone, PartialEq, Eq, Error)]
 pub enum AdapterError {
     #[error("{} is not installed on this PC", .0.as_str())]

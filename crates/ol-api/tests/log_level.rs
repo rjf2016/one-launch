@@ -258,7 +258,7 @@ fn a_lost_key_and_its_reset_are_logged() {
     });
     assert!(
         removed.windows(2).all(|pair| pair[0] < pair[1]),
-        "the probe is stored between the reset and its answer, as in the Electron app"
+        "the probe is stored between the reset and its answer"
     );
 
     let broken = Backend::logging_to(logger.log()).start_with_vault_of_data_folder(

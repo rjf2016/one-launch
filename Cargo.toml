@@ -64,5 +64,4 @@ ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 winresource = { version = "=0.1.34" }
 
 [workspace.lints.cargo]
-# Every member declares its dependencies ahead of the code that uses them.
 unused_dependencies = "allow"

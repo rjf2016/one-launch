@@ -14,7 +14,7 @@ use ol_api::launchers::{
 use ol_api::{ApiError, Backend, SettingChange};
 use ol_model::{HealthStatus, InstallSource, LauncherId, LauncherStatus, SettingKey};
 use ol_sim::FakeLaunchers;
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use ol_vault::FakeVault;
 use serde_json::{Value, json};
 use time::macros::datetime;
@@ -65,8 +65,8 @@ fn fakes(knobs: Option<&Value>, change: impl FnOnce(&PathBuf)) -> Fakes {
     let scratch = Scratch::new("api-status");
     let launchers_dir = scratch.join("launchers");
     ol_sim::lay_down(
-        &oracle("fixtures/dev-only/fake-launchers/all-four"),
-        &oracle("fixtures/launchers"),
+        &testdata("fixtures/dev-only/fake-launchers/all-four"),
+        &testdata("fixtures/launchers"),
         &launchers_dir,
     )
     .unwrap();
@@ -153,7 +153,7 @@ fn assert_only_read(fakes: &Fakes) {
 }
 
 #[test]
-fn every_installed_launcher_is_found_with_its_checks_in_the_electron_apps_order() {
+fn every_installed_launcher_is_found_with_its_checks_in_a_fixed_order() {
     let fakes = fakes(None, |launchers| {
         let listed = launchers.join("programdata/Epic/UnrealEngineLauncher/LauncherInstalled.dat");
         let text = fs::read_to_string(&listed).unwrap();
