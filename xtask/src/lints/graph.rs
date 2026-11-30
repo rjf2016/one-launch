@@ -5,7 +5,7 @@ use regex::Regex;
 
 use crate::workspace::{self, Member, Workspace};
 
-pub const DESIGN: &str = "plan/design/architecture.md";
+pub const DESIGN: &str = "docs/architecture.md";
 const HEADING: &str = "### Crate graph";
 const GPUI_CRATES: [&str; 4] = ["ol-app", "ol-automation", "ol-ui", "ol-ui-kit"];
 
