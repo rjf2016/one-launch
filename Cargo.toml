@@ -18,7 +18,6 @@ ol-net = { version = "=0.0.0", path = "crates/ol-net" }
 ol-platform-api = { version = "=0.0.0", path = "crates/ol-platform-api" }
 ol-platform-fake = { version = "=0.0.0", path = "crates/ol-platform-fake" }
 ol-platform-win = { version = "=0.0.0", path = "crates/ol-platform-win" }
-ol-replay = { version = "=0.0.0", path = "crates/ol-replay" }
 ol-runtime = { version = "=0.0.0", path = "crates/ol-runtime" }
 ol-services = { version = "=0.0.0", path = "crates/ol-services" }
 ol-sim = { version = "=0.0.0", path = "crates/ol-sim" }
