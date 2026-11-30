@@ -62,7 +62,7 @@ try {
     # The installer asks the copy to quit and ends it by force about 1.3 s later, so its exit code may be 0 (it quit) or 1 (it was ended).
     Assert-True 'I2.5' "the installer ended the running copy (process $($app.Id))" $app.HasExited 'it still runs'
     $went = ($app.ExitTime - $installerStarted).TotalSeconds
-    Write-Note ("X-03: the running copy exited with {0}, {1:N1} s after the installer started" -f $app.ExitCode, $went)
+    Write-Note ("running-app-check: the running copy exited with {0}, {1:N1} s after the installer started" -f $app.ExitCode, $went)
     $relaunched = Wait-Until -What "a new OneLaunch.exe from $($OL.InstallDir) with --updated on its command line" -Seconds 120 -Condition {
         $found = Find-UpdatedApp
         if ($found -and $found.ProcessId -ne $app.Id) { $found }
