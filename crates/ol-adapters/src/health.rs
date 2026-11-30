@@ -1,4 +1,4 @@
-// A check's detail can name an account, an id's last four characters or a user folder, so it is redacted before it is logged.
+// A check reads and never writes, and never shows a session; its detail can name an account, an id's last four characters or a user folder, so it is redacted before it is logged.
 
 use ol_formats::winpath::file_name;
 use ol_model::{HealthCheck, HealthStatus, InstallSource, LauncherInstall};

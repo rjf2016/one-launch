@@ -63,7 +63,7 @@ fn events(all: &[Value], kind: &str) -> Vec<Value> {
         .collect()
 }
 
-// A Riot game gets its cover from SteamGridDB, not the launcher's icon, so a recorded stand-in gives way to what the lookup leaves without it.
+// The only deliberate difference from the recordings: a Riot game gets its cover from SteamGridDB, not the launcher's icon, so a recorded stand-in gives way to what the lookup leaves without it; a stand-in the replay writes is still a difference.
 fn without_the_stand_in(artwork: &Value, attempts: &Value) -> (Value, Value, usize) {
     let stood_in = |row: &&Value| row["source"] == STAND_IN_SOURCE;
     let rows = artwork.as_array().cloned().unwrap_or_default();

@@ -1,6 +1,6 @@
 # Adapter goldens
 
-The full result of every adapter call a recorded adapter test made, recorded with version 1.0.0-beta.3. The plans tests of `ol-adapters` (`crates/ol-adapters/tests/steam_plans.rs`, `battlenet_plans.rs`, `riot_plans.rs`) build the machine each test ran on and hold the Rust adapter's dry-run plans and preflights against these results.
+The full result of every adapter call a recorded adapter test made, recorded from the Electron version of the app, 1.0.0-beta.3, built from commit f25111bf7445cd8d7ef95d5067b46fe6bb920d24 of its source. The plans tests of `ol-adapters` (`crates/ol-adapters/tests/steam_plans.rs`, `battlenet_plans.rs`, `riot_plans.rs`) build the machine each test ran on and hold the Rust adapter's dry-run plans and preflights against these results.
 
 ## Files
 
@@ -23,7 +23,7 @@ The full result of every adapter call a recorded adapter test made, recorded wit
 }
 ```
 
-- `id` is `T-<file>-<hash>`: `<file>` is the test file's name without `.test.ts`, `<hash>` the first 10 hex characters of the sha256 of the JSON text of `[file, suite, name]`. `file`, `suite` (the enclosing groups, outermost first) and `name` name the recorded test; the plans tests refer to a golden by its id.
+- `id` is `T-<file>-<hash>`: `<file>` is the test file's name without `.test.ts`, `<hash>` the first 10 hex characters of the sha256 of the JSON text of `[file, suite, name]`. `file`, `suite` (the enclosing groups, outermost first) and `name` name the recorded test, a test of that source; the plans tests refer to a golden by its id.
 - `calls` holds the calls on the four launcher adapters, made from the test or from the services it drives, in the order they were made.
 - `launcher` is the adapter's id. `args` are the arguments as passed, encoded when the call was made.
 - `outcome` is `returned` (with `result`) or `threw` (with `error`).

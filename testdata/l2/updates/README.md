@@ -1,6 +1,6 @@
 # Update transcripts
 
-What the updater does on each condition of its feed: the update states it passes through, every request it makes to the feed, its timers, and the log lines it writes. Recorded with version 1.0.0-beta.3 on a loopback test feed, with the fake launchers `none` and a scratch data folder. Each condition was recorded three times, and the three agreed once normalised. `crates/ol-services/tests/update_recordings.rs` replays every one and checks that every `.json` here is replayed.
+What the updater does on each condition of its feed: the update states it passes through, every request it makes to the feed, its timers, and the log lines it writes. Recorded from the Electron version of the app, 1.0.0-beta.3, built from commit f25111bf7445cd8d7ef95d5067b46fe6bb920d24 of its source, on a loopback test feed, with the fake launchers `none` and a scratch data folder. Each condition was recorded three times, and the three agreed once normalised. `crates/ol-services/tests/update_recordings.rs` replays every one and checks that every `.json` here is replayed.
 
 ## Files
 
@@ -76,6 +76,13 @@ Every manifest is the fixture `testdata/fixtures/updates/latest.yml` (or `latest
 ## Comparing
 
 `update_recordings.rs` serves each condition's `feed.manifest` and installer bytes from a scripted GitHub release (`GET /latest.yml` in a recording stands for the latest-release lookup and then that release's `latest.yml`, `GET /<installer>` for the release's download), holds each answer until the state before it has been seen, as the recordings did, and drives the same steps on a fake clock started at `app.clock`.
+
+- The scripted GitHub answers the latest-release lookup with `{"tag_name":"v1.0.0-beta.4"}` at once; its redirects have tests of their own in `update_check.rs` and `update_download.rs`.
+- A feed that is not listening fails every request with a connection failure. Such a request never reached a feed, so it is not counted, as the recording counts none.
+- A feed with `feed.status` answers every request with that status, so the check ends at its first request: a recorded `GET /latest.yml` answered with that status stands for the first of its two requests alone.
+- `manifest: null` means the latest release is answered and `latest.yml` is a 404.
+- Lines of the scope `main:updater` are the recorded version's download engine or its test feed, and have no counterpart here; they are left out.
+- `feed.keys` names the trusted keys by id, `[]` for none; the running version is the recording's `app.version`.
 
 Exact, per step:
 

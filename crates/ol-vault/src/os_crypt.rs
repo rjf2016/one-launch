@@ -48,7 +48,7 @@ pub enum Recovered {
     Replaced(OsCryptVault),
 }
 
-// Chromium's os_crypt, as earlier versions stored the vault: one AES-256 key, wrapped by DPAPI in chromium\Local State, seals every value as "v10", a nonce, the ciphertext and the tag.
+// Chromium's os_crypt format, which installs taken over already hold, so it must stay exact: one AES-256 key, wrapped by DPAPI in chromium\Local State, seals every value as "v10", a nonce, the ciphertext and the tag.
 pub struct OsCryptVault {
     // Boxed so a move of the vault copies no key schedule; the boxed cipher wipes itself when dropped, but the stack copy `with_key` built before boxing it is not wiped.
     cipher: Box<Aes256Gcm>,

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// The recordings in testdata/l2/updates were made on a loopback feed, so on the scripted GitHub here a recorded `GET /latest.yml` stands for the latest release and then its `latest.yml`, and a recorded `GET /<installer>` for that release's download.
+// The recordings in testdata/l2/updates were made on a loopback feed, so on the scripted GitHub here a recorded `GET /latest.yml` stands for the latest release and then its `latest.yml`, and a recorded `GET /<installer>` for that release's download; the README beside them gives the rest of the mapping.
 
 use std::collections::VecDeque;
 use std::fs;

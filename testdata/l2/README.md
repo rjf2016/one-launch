@@ -1,6 +1,6 @@
 # Replay scripts and expectations
 
-22 scripted runs of the app against fake launchers, and what the app did in each, recorded with version 1.0.0-beta.3. `ol-replay` replays every script against the backend on the fake launchers and compares what it did with the recording (`crates/ol-replay/src/check.rs`, one test per script under `crates/ol-replay/tests/`). `testdata/l2/updates/` holds the updater's recordings; see its README.
+22 scripted runs of the app against fake launchers, and what the app did in each, recorded from the Electron version of the app, 1.0.0-beta.3, built from commit f25111bf7445cd8d7ef95d5067b46fe6bb920d24 of its source. `ol-replay` replays every script against the backend on the fake launchers and compares what it did with the recording (`crates/ol-replay/src/check.rs`, one test per script under `crates/ol-replay/tests/`). `testdata/l2/updates/` holds the updater's recordings; see its README.
 
 | Path | What |
 | --- | --- |

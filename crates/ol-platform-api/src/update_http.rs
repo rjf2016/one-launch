@@ -24,7 +24,7 @@ pub const MANIFEST_FILE: &str = "latest.yml";
 pub const ACCEPT_JSON: &str = "application/json";
 pub const ACCEPT_ANY: &str = "*/*";
 pub const CACHE_CONTROL: &str = "no-cache";
-// What earlier versions' updater sends, so this copy looks no different to GitHub.
+// What earlier versions' updater sends, so this copy looks no different to GitHub than an installed copy of an earlier version.
 pub const USER_AGENT: &str = "electron-builder";
 
 const TAG_LONGEST: usize = 64;
