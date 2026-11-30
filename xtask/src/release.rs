@@ -17,6 +17,8 @@ use ol_services::updates::release_keys::RELEASE_KEYS;
 
 use crate::{installer, spawn};
 
+pub mod publish;
+
 pub const SIGN_USAGE: &str = "usage: cargo xtask sign-manifest --installer <setup.exe> --manifest <latest.yml> --built-sha512 <base64> --key <primary key file> --openssl <full path of openssl.exe>";
 pub const VERIFY_USAGE: &str =
     "usage: cargo xtask verify-manifest --installer <setup.exe> --manifest <latest.yml>";

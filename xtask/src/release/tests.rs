@@ -15,14 +15,14 @@ const SPKI_PREFIX: [u8; 12] = [
 ];
 const FIXTURE_NAME: &str = "OneLaunch-1.0.0-beta.4-setup.exe";
 
-struct TestKey {
+pub(super) struct TestKey {
     signing: SigningKey,
     id: String,
     spki: String,
 }
 
 impl TestKey {
-    fn new(seed: u8) -> Self {
+    pub(super) fn new(seed: u8) -> Self {
         let signing = SigningKey::from_bytes(&[seed; 32]);
         let mut der = SPKI_PREFIX.to_vec();
         der.extend_from_slice(signing.verifying_key().as_bytes());
@@ -33,19 +33,19 @@ impl TestKey {
         }
     }
 
-    fn release_key(&self) -> ReleaseKey<'_> {
+    pub(super) fn release_key(&self) -> ReleaseKey<'_> {
         ReleaseKey {
             id: &self.id,
             spki: &self.spki,
         }
     }
 
-    fn sign(&self, payload: &[u8]) -> Vec<u8> {
+    pub(super) fn sign(&self, payload: &[u8]) -> Vec<u8> {
         self.signing.sign(payload).to_bytes().to_vec()
     }
 }
 
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = workspace::root()
         .join("target")
         .join("tmp")
@@ -80,7 +80,7 @@ fn prepared(text: &str, measured: &ManifestFile) -> Result<Unsigned> {
     prepare(text.to_owned(), measured, &[key.release_key()])
 }
 
-fn refusal(result: Result<impl std::fmt::Debug>) -> String {
+pub(super) fn refusal(result: Result<impl std::fmt::Debug>) -> String {
     format!("{:#}", result.unwrap_err())
 }
 

@@ -9,22 +9,44 @@ The installer is built and run on GitHub's runners only: `cargo xtask installer`
 
 ## Making a release
 
-The owner's steps, on the owner's PC; agents never run any of them. Nothing reaches a user before the last step: a tag only starts a build, and a draft is not public.
+The owner's steps, on the owner's PC; agents never run any of them. Nothing reaches a user before the owner's last answer: a tag only starts a build, and a draft is not public.
 
-The key file and its passphrase never leave the owner's hands: `openssl` (3.0 or newer) opens the key and asks for the passphrase itself. No secret is stored on GitHub either: the `release` workflow only reads, and it creates no release. A published release is never signed again; a fix is a new version.
-
-The SHA-512 the signing tool takes comes from the log of the `release` run (the step that ran `cargo xtask installer`), never from the downloaded files, a release page or `latest.yml`. The installer and `latest.yml` travel side by side, and whoever can replace one can replace both so that they agree with each other; the run's log is written by the build itself. The tool signs only an installer that hashes to the value the log printed.
-
-`--openssl` is the full path of an `openssl.exe` (for example `C:\Program Files\Git\usr\bin\openssl.exe` in a recent Git for Windows). A bare `openssl` is refused: Windows would look for it in the tool's own folder before PATH, and that program is handed the key file and asks for the passphrase. The tool prints the path and the version that program reports before the passphrase is asked; check both.
-
-The release is made in `rjf2016/one-launch`: that repository's releases are the feed every installed copy asks, so each `gh release` command below names it. Without `--repo` a command run in this checkout acts on this repository's releases, which no copy reads.
-
-Publish it as a full release, never as a pre-release: the installed copies, Electron and Rust alike, ask GitHub for the latest release, and GitHub never names a pre-release there. A release marked as a pre-release reaches nobody.
+Releases are made in this repository, `rjf2016/one-launch`: its releases are the feed every installed copy asks, Electron and Rust alike. The Electron app's source, and its releases up to 1.0.0-beta.2, are in `rjf2016/one-launch-electron`.
 
 1. Tag the commit of `main` to release with `v` and the version of `crates/ol-app`, and push the tag: `git tag v<version> <commit>`, then `git push origin v<version>`. Only the owner can create a tag here. The `release` workflow starts. It refuses a tag that is not on `main`, that is not `v<version>`, or whose version is not above the latest published release (`cargo xtask verify-tag`); then it builds the installer, runs the five checks of `installer/tests` on that file, and attaches `OneLaunch-<version>-setup.exe` and the unsigned `latest.yml` to the run under the name `OneLaunch-v<version>`, for three days. A run that fails attaches nothing. Nothing was published, so delete the tag (`git push origin :refs/tags/v<version>`, then `git tag -d v<version>`), fix `main` and tag again.
-2. Open the run on GitHub, find the line `Built installer: OneLaunch-<version>-setup.exe, ...` in the log of the step that ran `cargo xtask installer`, and copy the SHA-512 it gives.
-3. `gh run download <run id> --repo rjf2016/one-launch-rs --name OneLaunch-v<version> --dir <folder>` (the id is the number in the run's address; `gh run list --repo rjf2016/one-launch-rs --workflow release` lists it too).
-4. `cargo run --locked -p xtask --features release -- sign-manifest --installer <folder>\OneLaunch-<version>-setup.exe --manifest <folder>\latest.yml --built-sha512 <the SHA-512 from step 2> --key <primary key file> --openssl <full path of openssl.exe>`
-5. In `<folder>`, rename `latest.signed.yml` to `latest.yml` over the unsigned one. Then make the draft, which this way never holds an unsigned manifest: `gh release create v<version> --repo rjf2016/one-launch --draft --title "One Launch <version>" --notes-file <notes file> <folder>\OneLaunch-<version>-setup.exe <folder>\latest.yml`. The notes are the owner's; the Electron releases carried the version's What's New entry.
-6. `gh release download v<version> --repo rjf2016/one-launch --pattern "OneLaunch-*-setup.exe" --pattern latest.yml --dir <empty folder>`, then `cargo run --locked -p xtask --features release -- verify-manifest --installer <empty folder>\OneLaunch-<version>-setup.exe --manifest <empty folder>\latest.yml`; it must print `ok: <version> signed by <key id>`.
-7. Publish the draft: `gh release edit v<version> --repo rjf2016/one-launch --draft=false --prerelease=false --latest`. Publishing creates the tag `v<version>` in `rjf2016/one-launch`, and that repository's own `Release` workflow reacts to every `v*` tag: it stops at its first check, because the tag is not the version in its `package.json`. Disabling that workflow there spares the failed run.
+2. When the run is green, with the tagged commit checked out: `cargo run --locked -p xtask --features release -- release`. Type the passphrase when `openssl` asks, and the version when the command asks whether to publish.
+
+What the command does, in this order, stopping at the first thing that does not hold:
+
+- It finds the newest `release` run of the tag. The run must have passed, and must have built the commit the tag is on in this checkout.
+- It reads the SHA-512 from the one `Built installer: OneLaunch-<version>-setup.exe, ...` line of the run's log, and prints it with the run's address.
+- It refuses a version that is already published, or that is not above the latest published release.
+- It downloads the run's attachment under `target\releases\<version>` and prints the installer's path. To try the installer first, do it before typing the passphrase.
+- It signs `latest.yml`, and only for an installer that hashes to the value the log printed. `openssl` opens the key and asks for the passphrase itself.
+- It makes the draft with the installer, the signed `latest.yml` and the notes. The draft never holds an unsigned manifest.
+- It downloads the draft again and holds it to the pinned keys and to the SHA-512 of the log. A draft with any other file is refused.
+- It shows what it checked and asks for the version to be typed. Anything else leaves the draft; the command run again checks that draft and asks again, and signs nothing.
+- After the answer it checks the draft, and that no higher release was published meanwhile, once more.
+- It publishes the draft as a full release, the latest one, and then downloads and checks the published files once more, and that no release is above this one.
+
+Where the command stopped decides what is left:
+
+- Before the draft: nothing was signed that left the PC, and nothing was uploaded. Fix what the error names and run the command again.
+- After the draft, before the publishing: the draft is on GitHub, signed, and not public. Run the command again, which checks that draft and signs nothing, or delete the draft on GitHub.
+- After the publishing: the release is public, and the error says what does not hold. For files that do not check out, delete the release on GitHub at once. For a release that is not named the latest, or a higher one beside it, set the right release as the latest on the releases page. When the error is only that GitHub could not be read, check by hand: `gh release download v<version> --repo rjf2016/one-launch --dir <empty folder>`, then `verify-manifest` on the two files, and look at which release the page names the latest.
+
+GitHub publishes whatever the draft holds at that moment. The last check of the draft comes right before the publishing, but nothing ties the two together: someone who can write to this repository and changes the draft in between gets it published, and the check afterwards is what finds it.
+
+The command takes three paths, each from a flag or, without the flag, from a variable of the owner's environment: the key file (`--key`, `ONELAUNCH_RELEASE_KEY`), `openssl.exe` (`--openssl`, `ONELAUNCH_RELEASE_OPENSSL`) and `gh.exe` (`--gh`, `ONELAUNCH_RELEASE_GH`). Set once, for example `setx ONELAUNCH_RELEASE_GH "C:\Program Files\GitHub CLI\gh.exe"`, they leave the command without arguments.
+
+The two programs are named by their full paths (for `openssl.exe`, for example `C:\Program Files\Git\usr\bin\openssl.exe` in a recent Git for Windows; it must be OpenSSL 3.0 or newer). A bare `openssl` or `gh` is refused: Windows would look for it in the tool's own folder before PATH, and the one is handed the key file and asks for the passphrase, the other publishes as the owner. The command prints both paths, and the version `openssl` reports, before the passphrase is asked; check them.
+
+The key file and its passphrase never leave the owner's hands. No secret is stored on GitHub either: the `release` workflow only reads, and it creates no release. A published release is never signed again; a fix is a new version.
+
+The SHA-512 comes from the log of the `release` run (the step that ran `cargo xtask installer`), never from the downloaded files, a release page or `latest.yml`. The installer and `latest.yml` travel side by side, and whoever can replace one can replace both so that they agree with each other; the run's log is written by the build itself.
+
+The notes are the version's What's New entry, written as Markdown; `--notes <file>` gives other notes. A version without an entry, and without that file, is refused.
+
+A release is published as a full release, never as a pre-release: the installed copies ask GitHub for the latest release, and GitHub never names a pre-release there. The command sets both, and stops with an error when GitHub does not list the release as the latest afterwards.
+
+`sign-manifest` and `verify-manifest` (`cargo run --locked -p xtask --features release -- <command>`, each prints its usage) do the signing and the check of a downloaded release alone, for a release made by hand.

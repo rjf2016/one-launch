@@ -1,6 +1,6 @@
 name: release
 
-# A pushed v<version> tag builds the installer on a GitHub-hosted runner, runs the installer's checks on that very file and attaches it, with its unsigned latest.yml, to the run. It creates no release and holds no secret: the owner makes the draft in rjf2016/one-launch, where installed copies look, signs latest.yml offline and publishes; see installer/README.md, "Making a release".
+# A pushed v<version> tag builds the installer on a GitHub-hosted runner, runs the installer's checks on that very file and attaches it, with its unsigned latest.yml, to the run. It creates no release and holds no secret: the owner's release command signs latest.yml offline, makes the draft in this repository, where installed copies look, and publishes; see installer/README.md, "Making a release".
 on:
   push:
     tags: ['v*']
@@ -63,7 +63,7 @@ jobs:
           $name = "OneLaunch-$($env:ELECTRON_VERSION)-setup.exe"
           $dir = Join-Path $env:RUNNER_TEMP 'electron-release'
           $null = New-Item -ItemType Directory -Force -Path $dir
-          gh release download "v$($env:ELECTRON_VERSION)" --repo rjf2016/one-launch --pattern $name --pattern 'latest.yml' --dir $dir
+          gh release download "v$($env:ELECTRON_VERSION)" --repo rjf2016/one-launch-electron --pattern $name --pattern 'latest.yml' --dir $dir
           if ($LASTEXITCODE -ne 0) { throw 'gh release download failed' }
           $setup = Join-Path $dir $name
           $manifest = Get-Content -Raw -LiteralPath (Join-Path $dir 'latest.yml')
