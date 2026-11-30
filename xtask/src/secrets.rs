@@ -1,7 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use anyhow::Result;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use regex::{Captures, Regex};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
 
 use crate::workspace;
 
@@ -10,25 +15,67 @@ const SAFE_USER_FOLDERS: [&str; 4] = ["someone", "placeholder", "public", "defau
 
 // Cargo.lock is all checksums.
 const LOCK: &str = "Cargo.lock";
-// The test data's ids, sessions and profile paths are made up but shaped like real ones.
-const SEALED: &str = "testdata/";
+// The test data's ids, sessions and profile paths are made up but shaped like real ones; a file is let off only while its bytes hash to a line the owner sealed.
+const SEALED_LIST: &str = "xtask/secrets.sealed";
+const TEST_DATA: &str = "testdata/";
 const NEVER_MADE_UP: [&str; 3] = ["private-key", "github-token", "authorization"];
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum SealError {
+    #[error("{SEALED_LIST}:{line}: not `sha256-<base64 digest>`")]
+    Malformed { line: usize },
+    #[error("{SEALED_LIST}:{line}: the digest is listed twice")]
+    Twice { line: usize },
+}
+
+struct Seals(BTreeMap<Vec<u8>, usize>);
+
+impl Seals {
+    fn parse(list: &str) -> Result<Self, SealError> {
+        let mut seals = BTreeMap::new();
+        for (index, entry) in list.lines().enumerate() {
+            let line = index + 1;
+            let digest = entry
+                .strip_prefix("sha256-")
+                .and_then(|digest| STANDARD.decode(digest).ok())
+                .filter(|digest| digest.len() == 32)
+                .ok_or(SealError::Malformed { line })?;
+            if seals.insert(digest, line).is_some() {
+                return Err(SealError::Twice { line });
+            }
+        }
+        Ok(Self(seals))
+    }
+}
 
 pub fn check(files: &[String]) -> Result<Vec<String>> {
     let scanner = Scanner::new(allowed(&workspace::read(ALLOW)?));
+    let seals = Seals::parse(&workspace::read(SEALED_LIST)?)?;
+    Ok(scan(workspace::root(), files, &scanner, &seals))
+}
+
+fn scan(root: &Path, files: &[String], scanner: &Scanner, seals: &Seals) -> Vec<String> {
     let mut problems = Vec::new();
+    let mut matched = BTreeSet::new();
     for file in files {
         if file == LOCK {
             continue;
         }
-        let sealed = file.starts_with(SEALED);
+        let path = root.join(file);
+        let read = std::fs::read(&path);
+        let sealed = file.starts_with(TEST_DATA)
+            && read.as_ref().is_ok_and(|bytes| {
+                let digest = Sha256::digest(bytes);
+                let held = seals.0.get(digest.as_slice());
+                matched.extend(held.copied());
+                held.is_some()
+            });
         let in_name = scanner.scan(file, sealed);
         let shown = redacted(file, &in_name);
         for finding in &in_name {
             problems.push(format!("{shown}: in the file name: {finding}"));
         }
-        let path = workspace::root().join(file);
-        let bytes = match std::fs::read(&path) {
+        let bytes = match read {
             Ok(bytes) => bytes,
             Err(_) if !path.exists() => continue,
             Err(error) => {
@@ -42,7 +89,19 @@ pub fn check(files: &[String]) -> Result<Vec<String>> {
             }
         }
     }
-    Ok(problems)
+    let mut unmatched: Vec<usize> = seals
+        .0
+        .values()
+        .copied()
+        .filter(|line| !matched.contains(line))
+        .collect();
+    unmatched.sort_unstable();
+    for line in unmatched {
+        problems.push(format!(
+            "{SEALED_LIST}:{line}: the digest matches no file under {TEST_DATA}"
+        ));
+    }
+    problems
 }
 
 fn redacted(text: &str, findings: &[Finding]) -> String {
@@ -292,7 +351,30 @@ fn mask(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
     use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = workspace::root()
+            .join("target")
+            .join("tmp")
+            .join(format!("xtask-secrets-{name}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("testdata")).unwrap();
+        dir
+    }
+
+    fn seal(bytes: &[u8]) -> String {
+        format!("sha256-{}\n", STANDARD.encode(Sha256::digest(bytes)))
+    }
+
+    fn scanned(root: &Path, files: &[&str], list: &str) -> Vec<String> {
+        let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
+        let seals = Seals::parse(list).unwrap();
+        scan(root, &files, &Scanner::new(BTreeSet::new()), &seals)
+    }
 
     fn rules(line: &str) -> Vec<String> {
         Scanner::new(BTreeSet::new())
@@ -320,7 +402,7 @@ mod tests {
 
     #[test]
     fn a_path_that_cannot_be_read_is_a_finding() {
-        let problems = check(&["crates".to_owned(), "no-such-file".to_owned()]).unwrap();
+        let problems = scanned(workspace::root(), &["crates", "no-such-file"], "");
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].starts_with("crates: could not be read"));
     }
@@ -547,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn in_the_test_data_only_what_is_never_made_up_is_reported() {
+    fn in_a_sealed_file_only_what_is_never_made_up_is_reported() {
         let scanner = Scanner::new(BTreeSet::new());
         let sealed = |line: &str| -> Vec<&'static str> {
             scanner
@@ -589,15 +671,114 @@ mod tests {
         let token = format!("gh{}_{}", "s", random(BASE62, 36));
         let hex = random(HEX, 32);
         let name = format!("notes/{token}/acct_{hex}_grid.png");
-        let problems = check(std::slice::from_ref(&name)).unwrap();
+        let problems = scanned(workspace::root(), &[&name], "");
         assert_eq!(problems.len(), 2, "{problems:?}");
         for problem in &problems {
             assert!(problem.starts_with("notes/ghs_…"), "{problem}");
             assert!(!problem.contains(&token) && !problem.contains(&hex));
         }
-        let in_the_test_data = check(&[format!("testdata/{token}/acct_{hex}_grid.png")]).unwrap();
-        assert_eq!(in_the_test_data.len(), 1, "{in_the_test_data:?}");
-        assert!(in_the_test_data[0].contains(&hex) && !in_the_test_data[0].contains(&token));
+        let in_the_test_data = format!("testdata/{token}/acct_{hex}_grid.png");
+        let problems = scanned(workspace::root(), &[&in_the_test_data], "");
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        for problem in &problems {
+            assert!(problem.starts_with("testdata/ghs_…"), "{problem}");
+            assert!(!problem.contains(&token) && !problem.contains(&hex));
+        }
+    }
+
+    #[test]
+    fn the_sealed_list_is_read_strictly() {
+        let one = STANDARD.encode(Sha256::digest(b"x"));
+        let two = STANDARD.encode(Sha256::digest(b"y"));
+        let list = format!("sha256-{one}\nsha256-{two}\n");
+        assert_eq!(Seals::parse(&list).unwrap().0.len(), 2);
+        assert_eq!(Seals::parse("").unwrap().0.len(), 0);
+        for (list, error) in [
+            (one.clone(), SealError::Malformed { line: 1 }),
+            (
+                format!("sha256-{one}  testdata/a.json"),
+                SealError::Malformed { line: 1 },
+            ),
+            ("sha256-abc=".to_owned(), SealError::Malformed { line: 1 }),
+            (
+                format!("# a note\nsha256-{one}"),
+                SealError::Malformed { line: 1 },
+            ),
+            (
+                format!("sha256-{one}\n\nsha256-{two}"),
+                SealError::Malformed { line: 2 },
+            ),
+            (
+                format!("sha256-{one}\nsha256-{one}"),
+                SealError::Twice { line: 2 },
+            ),
+        ] {
+            assert_eq!(Seals::parse(&list).err(), Some(error), "{list}");
+        }
+    }
+
+    #[test]
+    fn a_new_file_in_the_test_data_is_scanned_in_full() {
+        let root = scratch("new");
+        let email = format!("{}@{}.io", "someone", "corp-mail");
+        fs::write(root.join("testdata/new.json"), format!("\"{email}\"\n")).unwrap();
+        let problems = scanned(&root, &["testdata/new.json"], "");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].starts_with("testdata/new.json:1: email"));
+    }
+
+    #[test]
+    fn a_sealed_file_is_checked_only_for_what_is_never_made_up() {
+        let root = scratch("sealed");
+        let hex = random(HEX, 32);
+        let name = format!("testdata/acct_{hex}_grid.json");
+        let token = format!("gh{}_{}", "s", random(BASE62, 36));
+        let bytes = format!("account {hex}\n{token}\n");
+        fs::write(root.join(&name), &bytes).unwrap();
+        let problems = scanned(&root, &[&name], &seal(bytes.as_bytes()));
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains(":2: github-token"), "{problems:?}");
+    }
+
+    #[test]
+    fn a_sealed_file_whose_bytes_changed_is_scanned_in_full() {
+        let root = scratch("changed");
+        let hex = random(HEX, 32);
+        let name = format!("testdata/acct_{hex}_grid.json");
+        let list = seal(format!("account {hex}\n").as_bytes());
+        fs::write(root.join(&name), format!("account {hex}\r")).unwrap();
+        let problems = scanned(&root, &[&name], &list);
+        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert!(problems[0].contains("in the file name: hex32"));
+        assert!(problems[1].contains(":1: hex32"));
+        assert_eq!(
+            problems[2],
+            "xtask/secrets.sealed:1: the digest matches no file under testdata/"
+        );
+    }
+
+    #[test]
+    fn a_line_that_matches_no_file_fails() {
+        let root = scratch("gone");
+        let list = format!("{}{}", seal(b"x"), seal(b"y"));
+        fs::write(root.join("testdata/x.json"), "x").unwrap();
+        assert_eq!(
+            scanned(&root, &["testdata/x.json"], &list),
+            ["xtask/secrets.sealed:2: the digest matches no file under testdata/"]
+        );
+    }
+
+    #[test]
+    fn a_seal_does_nothing_outside_the_test_data_and_the_list_is_scanned_in_full() {
+        let root = scratch("outside");
+        fs::create_dir_all(root.join("xtask")).unwrap();
+        let hex = random(HEX, 32);
+        let bytes = format!("account {hex}\n");
+        fs::write(root.join(SEALED_LIST), &bytes).unwrap();
+        let problems = scanned(&root, &[SEALED_LIST], &seal(bytes.as_bytes()));
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[0].starts_with("xtask/secrets.sealed:1: hex32"));
+        assert!(problems[1].ends_with("matches no file under testdata/"));
     }
 
     #[test]

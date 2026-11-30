@@ -7,6 +7,7 @@ Installing this version over the Electron version of One Launch (1.0.0-beta.2) t
 ## Building and running
 
 - `cargo xtask check` runs everything a pull request must pass: `--tier 0` for formatting, the lints, the secret scan and `cargo deny`; `--tier 1` for clippy, build and tests of the crates without GPUI.
+- The secret scan reads every tracked or new file, and its name. `xtask/secrets.allow` lists the exact placeholder values it lets through. `xtask/secrets.sealed` holds one sha256 per line: a file under `testdata/` whose bytes hash to a line has made-up ids and profile paths, so it and its name are checked only for private keys, GitHub tokens and authorization headers. A new file, or one whose bytes changed, is scanned in full, a line that matches no file under `testdata/` fails, and the list itself is scanned like any file.
 - `cargo run --locked -p ol-app -- --data-dir=<scratch folder>` runs the app on a folder of its own. A build made on a PC refuses to start without `--data-dir`, and refuses the real data folder or a folder inside it.
 - With `--features fake` the app runs on simulated launchers; see `docs/fake-launchers.md`.
 - Every dependency comes from `[workspace.dependencies]` at an exact version; builds and tests take `--locked`.
