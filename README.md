@@ -1,22 +1,36 @@
-# One Launch (Rust)
+# One Launch
 
-The Rust + GPUI rewrite of [One Launch](https://github.com/rjf2016/one-launch-electron): launch any game, from any launcher, on any account. Windows only.
+Launch any game, from any launcher, on any account. One Launch finds the games of Steam, Epic Games, Battle.net and Riot Games, keeps your accounts for each, and switches the launcher to the account you pick before it starts the game. Windows only. Built in Rust on GPUI.
 
-The repo holds the plan, the behavioural spec, the seed of the oracle (reference data captured from the Electron app) and the Cargo workspace, whose crates are empty until their tickets land. `cargo xtask check` runs everything a pull request must pass.
+Installing this version over the Electron version of One Launch (1.0.0-beta.2) takes it over in place: the data folder, accounts, saved sign-ins and settings carry over. See `docs/data-folder.md`.
+
+## Building and running
+
+- `cargo xtask check` runs everything a pull request must pass: `--tier 0` for formatting, the lints, the secret scan and `cargo deny`; `--tier 1` for clippy, build and tests of the crates without GPUI.
+- `cargo run --locked -p ol-app -- --data-dir=<scratch folder>` runs the app on a folder of its own. A build made on a PC refuses to start without `--data-dir`, and refuses the real data folder or a folder inside it.
+- With `--features fake` the app runs on simulated launchers; see `docs/fake-launchers.md`.
+- Every dependency comes from `[workspace.dependencies]` at an exact version; builds and tests take `--locked`.
+
+## Docs
+
+| File | What it covers |
+| --- | --- |
+| `docs/architecture.md` | The crates, the crate graph the checks hold, the platform ports, threads, approved and banned dependencies |
+| `docs/data-folder.md` | The data folder, the database schema, the vault, the switch journal, launcher-file snapshots, logs |
+| `docs/known-gaps.md` | Known limits and accepted behaviour; check here before reporting a bug |
+| `docs/launchers/riot.md` | The rules for the Riot Client and Vanguard, which no change may break |
+| `docs/fake-launchers.md` | Running the app on simulated launchers; the scenario and `knobs.json` format |
+| `docs/gpui.md` | The GPUI pin, its features, licences, and how to move it |
+
+## Folders
 
 | Path | What it is |
 | --- | --- |
-| `plan/PLAN.md` | The approved plan. Start here |
-| `plan/design/` | The design behind the plan: architecture, oracle, workflow, takeover contract, GPUI notes |
-| `plan/milestones/` | One file per milestone: goal, tickets, exit gate, the owner's part |
-| `plan/tickets/` | Ticket files and the template |
-| `plan/decisions/` | Decision records of Milestone 1: pass, or the named fallback |
-| `plan/triage.toml` | Keep-or-drop decisions for known bugs, dead code and open questions |
-| `plan/waivers.toml` | Tests and parity rows the owner agreed not to port |
-| `spec/SPEC.md` | Behavioural spec of the Electron app at the pinned commit |
+| `crates/` | The app, one crate per row of `docs/architecture.md`; `ol-app` builds `OneLaunch.exe` |
+| `docs/` | Developer documentation |
 | `oracle/` | Pin, fixtures, screenshot checklist; Milestone 0 fills in the rest |
-| `crates/` | The product, one crate per row of `plan/design/architecture.md`; `ol-app` builds `OneLaunch.exe` |
 | `spikes/` | The proofs of Milestone 1, `s01` to `s12`. Not default members, and no crate depends on one |
-| `xtask/` | `cargo xtask check`: formatting, the lints, the secret scan, the oracle's hashes, `cargo deny`, clippy, build and tests |
+| `installer/` | The NSIS installer's sources, its licence notices and the scripts that test it on GitHub's runners |
+| `xtask/` | `cargo xtask`: the checks, the installer build, `latest.yml`, licence notices, the release tool |
 | `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `tools.toml` | The pins: every dependency at an exact version, the Rust toolchain, the cargo tools |
 | `deny.toml`, `clippy.toml`, `rustfmt.toml` | Banned crates, accepted licences and sources; banned calls; formatting |
