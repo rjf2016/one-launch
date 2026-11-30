@@ -28,12 +28,6 @@ pub struct Edge {
     pub source: Option<String>,
 }
 
-impl Member {
-    pub fn is_spike(&self) -> bool {
-        self.dir.starts_with("spikes/")
-    }
-}
-
 impl Workspace {
     pub fn load() -> Result<Self> {
         let json = output(
@@ -109,7 +103,7 @@ impl Workspace {
     pub fn gpui_free(&self) -> Vec<&str> {
         self.members
             .iter()
-            .filter(|member| !member.is_spike() && !member.reach.iter().any(|name| is_gpui(name)))
+            .filter(|member| !member.reach.iter().any(|name| is_gpui(name)))
             .map(|member| member.name.as_str())
             .collect()
     }

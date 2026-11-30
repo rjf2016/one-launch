@@ -1774,7 +1774,7 @@ mod tests {
         let name = concat!("Riot", "Loopback");
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut named = Vec::new();
-        let mut folders = vec![root.join("crates"), root.join("xtask"), root.join("spikes")];
+        let mut folders = vec![root.join("crates"), root.join("xtask")];
         while let Some(folder) = folders.pop() {
             let Ok(entries) = std::fs::read_dir(&folder) else {
                 continue;

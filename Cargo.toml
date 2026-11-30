@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "spikes/*", "xtask"]
+members = ["crates/*", "xtask"]
 default-members = ["crates/*", "xtask"]
 
 [workspace.package]
@@ -12,7 +12,6 @@ publish = false
 [workspace.dependencies]
 ol-adapters = { version = "=0.0.0", path = "crates/ol-adapters" }
 ol-api = { version = "=0.0.0", path = "crates/ol-api" }
-ol-automation = { version = "=0.0.0", path = "crates/ol-automation" }
 ol-formats = { version = "=0.0.0", path = "crates/ol-formats" }
 ol-model = { version = "=0.0.0", path = "crates/ol-model" }
 ol-net = { version = "=0.0.0", path = "crates/ol-net" }
@@ -25,11 +24,9 @@ ol-services = { version = "=0.0.0", path = "crates/ol-services" }
 ol-sim = { version = "=0.0.0", path = "crates/ol-sim" }
 ol-store = { version = "=0.0.0", path = "crates/ol-store" }
 ol-testkit = { version = "=0.0.0", path = "crates/ol-testkit" }
-ol-testkit-macros = { version = "=0.0.0", path = "crates/ol-testkit-macros" }
 ol-ui = { version = "=0.0.0", path = "crates/ol-ui" }
 ol-ui-kit = { version = "=0.0.0", path = "crates/ol-ui-kit" }
 ol-vault = { version = "=0.0.0", path = "crates/ol-vault" }
-s05 = { version = "=0.0.0", path = "spikes/s05" }
 
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12" }

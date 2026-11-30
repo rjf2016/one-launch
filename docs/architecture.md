@@ -8,7 +8,8 @@ One Launch is a Cargo workspace. The app is `crates/ol-app`, which builds `OneLa
 ol-model <- ol-formats
 ol-model <- ol-platform-api <- ol-runtime
             ol-store, ol-vault <- ol-adapters <- ol-services <- ol-api
-ol-api <- ol-ui (<- ol-ui-kit), ol-automation, ol-replay <- ol-app
+ol-api <- ol-ui (<- ol-ui-kit) <- ol-app
+ol-api <- ol-replay
 implementations of ol-platform-api: ol-platform-win, ol-net (real) | ol-platform-fake, ol-sim (feature `fake`)
 ```
 
@@ -27,8 +28,7 @@ implementations of ol-platform-api: ol-platform-win, ol-net (real) | ol-platform
 | `ol-net` | The app's one way to the internet: the HTTPS client on ureq for the artwork and update requests, with no redirect, proxy or cookie, and the Riot Client loopback request on an agent that reaches 127.0.0.1 alone |
 | `ol-platform-fake`, `ol-sim` | In-process fakes of every port, and simulated launchers driven by a scenario and its knobs (see `fake-launchers.md`) |
 | `ol-testkit`, `ol-replay` | Test helpers: vector loader, scratch folders, JSON normalisers; the headless replay of recorded runs |
-| `ol-testkit-macros` | An empty proc-macro crate re-exported by `ol-testkit` |
-| `ol-ui-kit`, `ol-ui`, `ol-automation`, `ol-app` | The only crates that reach GPUI. `ol-ui-kit` holds the text field, text area and theme; `ol-ui` the screens; `ol-automation` is empty; `ol-app` builds `OneLaunch.exe` |
+| `ol-ui-kit`, `ol-ui`, `ol-app` | The only crates that reach GPUI. `ol-ui-kit` holds the text field, text area and theme; `ol-ui` the screens; `ol-app` builds `OneLaunch.exe` |
 | `xtask`, `installer\` | `cargo xtask check`, the installer build, `latest.yml`, licence notices, the release tool |
 
 Enforcement:
@@ -39,7 +39,7 @@ Enforcement:
 
 ### Crate graph
 
-The diagram above gives the layers. This table is the record: `cargo xtask check` reads it and fails when a manifest and a row differ, when a crate outside the four GPUI crates reaches a `gpui` package through any dependency, or when a crate depends on a spike. "Depends on" is the crate's dependencies and build dependencies on other members, optional ones included; "In tests" is its dev-dependencies.
+The diagram above gives the layers. This table is the record: `cargo xtask check` reads it and fails when a manifest and a row differ, or when a crate outside the three GPUI crates reaches a `gpui` package through any dependency. "Depends on" is the crate's dependencies and build dependencies on other members, optional ones included; "In tests" is its dev-dependencies.
 
 | Crate | Depends on | In tests |
 | --- | --- | --- |
@@ -56,16 +56,14 @@ The diagram above gives the layers. This table is the record: `cargo xtask check
 | `ol-net` | `ol-formats`, `ol-model`, `ol-platform-api` | `ol-testkit` |
 | `ol-platform-fake` | `ol-model`, `ol-platform-api` | `ol-testkit` |
 | `ol-sim` | `ol-formats`, `ol-model`, `ol-platform-api`, `ol-platform-fake`, `ol-runtime` | `ol-testkit` |
-| `ol-testkit-macros` | none | none |
-| `ol-testkit` | `ol-testkit-macros` | none |
+| `ol-testkit` | none | none |
 | `ol-replay` | `ol-api`, `ol-formats`, `ol-model`, `ol-platform-api`, `ol-platform-fake`, `ol-runtime`, `ol-sim`, `ol-testkit`, `ol-vault` | none |
 | `ol-ui-kit` | none | `ol-testkit` |
 | `ol-ui` | `ol-api`, `ol-model`, `ol-runtime`, `ol-ui-kit` | `ol-platform-fake`, `ol-sim`, `ol-testkit` |
-| `ol-automation` | `ol-api`, `ol-model`, `ol-platform-fake`, `ol-ui-kit` | `ol-testkit` |
-| `ol-app` | `ol-api`, `ol-automation`, `ol-model`, `ol-net`, `ol-platform-api`, `ol-platform-fake`, `ol-platform-win`, `ol-replay`, `ol-runtime`, `ol-sim`, `ol-ui`, `ol-ui-kit` | `ol-testkit` |
+| `ol-app` | `ol-api`, `ol-model`, `ol-net`, `ol-platform-api`, `ol-platform-fake`, `ol-platform-win`, `ol-runtime`, `ol-sim`, `ol-ui`, `ol-ui-kit` | `ol-testkit` |
 | `xtask` | `ol-formats`, `ol-services` | none |
 
-In `ol-app`, `ol-automation` is behind the feature `automation`, and `ol-platform-fake`, `ol-sim` and `ol-replay` behind the feature `fake`. In `xtask`, `ol-formats` and `ol-services` are behind the feature `release`, which only the release signing step turns on: it reads and checks a release manifest with the app's own code.
+In `ol-app`, `ol-platform-fake` and `ol-sim` are behind the feature `fake`. In `xtask`, `ol-formats` and `ol-services` are behind the feature `release`, which only the release signing step turns on: it reads and checks a release manifest with the app's own code.
 
 ## Platform ports
 

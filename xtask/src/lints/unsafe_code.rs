@@ -8,7 +8,7 @@ const EXEMPT: &str = "ol-platform-win";
 pub fn check(workspace: &Workspace) -> Result<Vec<String>> {
     let mut problems = Vec::new();
     for member in &workspace.members {
-        if member.is_spike() || member.name == EXEMPT {
+        if member.name == EXEMPT {
             continue;
         }
         for root in &member.roots {
