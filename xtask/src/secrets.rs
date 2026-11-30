@@ -15,7 +15,7 @@ const SAFE_USER_FOLDERS: [&str; 4] = ["someone", "placeholder", "public", "defau
 
 // Cargo.lock is all checksums.
 const LOCK: &str = "Cargo.lock";
-// The test data's ids, sessions and profile paths are made up but shaped like real ones; a file is let off only while its bytes hash to a line the owner sealed.
+// The test data's ids, sessions and profile paths are made up but shaped like real ones; a file is let off only while its path and bytes hash to a line the owner sealed.
 const SEALED_LIST: &str = "xtask/secrets.sealed";
 const TEST_DATA: &str = "testdata/";
 const NEVER_MADE_UP: [&str; 3] = ["private-key", "github-token", "authorization"];
@@ -48,6 +48,15 @@ impl Seals {
     }
 }
 
+// The path is the listing's, with forward slashes, so the digest is the same on Windows and on the Linux runner.
+fn seal_of(file: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut hasher = Sha256::new();
+    hasher.update(file.replace('\\', "/").as_bytes());
+    hasher.update([0]);
+    hasher.update(bytes);
+    hasher.finalize().to_vec()
+}
+
 pub fn check(files: &[String]) -> Result<Vec<String>> {
     let scanner = Scanner::new(allowed(&workspace::read(ALLOW)?));
     let seals = Seals::parse(&workspace::read(SEALED_LIST)?)?;
@@ -65,8 +74,7 @@ fn scan(root: &Path, files: &[String], scanner: &Scanner, seals: &Seals) -> Vec<
         let read = std::fs::read(&path);
         let sealed = file.starts_with(TEST_DATA)
             && read.as_ref().is_ok_and(|bytes| {
-                let digest = Sha256::digest(bytes);
-                let held = seals.0.get(digest.as_slice());
+                let held = seals.0.get(&seal_of(file, bytes));
                 matched.extend(held.copied());
                 held.is_some()
             });
@@ -366,8 +374,8 @@ mod tests {
         dir
     }
 
-    fn seal(bytes: &[u8]) -> String {
-        format!("sha256-{}\n", STANDARD.encode(Sha256::digest(bytes)))
+    fn seal(file: &str, bytes: &[u8]) -> String {
+        format!("sha256-{}\n", STANDARD.encode(seal_of(file, bytes)))
     }
 
     fn scanned(root: &Path, files: &[&str], list: &str) -> Vec<String> {
@@ -735,7 +743,7 @@ mod tests {
         let token = format!("gh{}_{}", "s", random(BASE62, 36));
         let bytes = format!("account {hex}\n{token}\n");
         fs::write(root.join(&name), &bytes).unwrap();
-        let problems = scanned(&root, &[&name], &seal(bytes.as_bytes()));
+        let problems = scanned(&root, &[&name], &seal(&name, bytes.as_bytes()));
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains(":2: github-token"), "{problems:?}");
     }
@@ -745,7 +753,7 @@ mod tests {
         let root = scratch("changed");
         let hex = random(HEX, 32);
         let name = format!("testdata/acct_{hex}_grid.json");
-        let list = seal(format!("account {hex}\n").as_bytes());
+        let list = seal(&name, format!("account {hex}\n").as_bytes());
         fs::write(root.join(&name), format!("account {hex}\r")).unwrap();
         let problems = scanned(&root, &[&name], &list);
         assert_eq!(problems.len(), 3, "{problems:?}");
@@ -758,9 +766,39 @@ mod tests {
     }
 
     #[test]
+    fn the_seal_covers_the_path_then_a_zero_byte_then_the_bytes() {
+        let digest = Sha256::digest(b"testdata/a.json\0x").to_vec();
+        assert_eq!(seal_of("testdata/a.json", b"x"), digest);
+        assert_eq!(seal_of("testdata\\a.json", b"x"), digest);
+    }
+
+    #[test]
+    fn the_same_bytes_at_another_path_are_not_sealed() {
+        let root = scratch("copied");
+        let hex = random(HEX, 32);
+        let bytes = format!("account {hex}\n");
+        let sealed = "testdata/grid.json";
+        let email = format!("{}@{}.io", "someone", "corp-mail");
+        let copy = format!("testdata/{email}.json");
+        fs::write(root.join(sealed), &bytes).unwrap();
+        fs::write(root.join(&copy), &bytes).unwrap();
+        let problems = scanned(&root, &[sealed, &copy], &seal(sealed, bytes.as_bytes()));
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(
+            problems[0].contains("in the file name: email"),
+            "{problems:?}"
+        );
+        assert!(problems[1].contains(":1: hex32"), "{problems:?}");
+    }
+
+    #[test]
     fn a_line_that_matches_no_file_fails() {
         let root = scratch("gone");
-        let list = format!("{}{}", seal(b"x"), seal(b"y"));
+        let list = format!(
+            "{}{}",
+            seal("testdata/x.json", b"x"),
+            seal("testdata/y.json", b"y")
+        );
         fs::write(root.join("testdata/x.json"), "x").unwrap();
         assert_eq!(
             scanned(&root, &["testdata/x.json"], &list),
@@ -775,7 +813,7 @@ mod tests {
         let hex = random(HEX, 32);
         let bytes = format!("account {hex}\n");
         fs::write(root.join(SEALED_LIST), &bytes).unwrap();
-        let problems = scanned(&root, &[SEALED_LIST], &seal(bytes.as_bytes()));
+        let problems = scanned(&root, &[SEALED_LIST], &seal(SEALED_LIST, bytes.as_bytes()));
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert!(problems[0].starts_with("xtask/secrets.sealed:1: hex32"));
         assert!(problems[1].ends_with("matches no file under testdata/"));
