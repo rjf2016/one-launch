@@ -67,7 +67,7 @@ pub const RESTART: &str = "icons/rotate-cw.svg";
 
 macro_rules! oracle_icon {
     ($file:literal) => {
-        include_bytes!(concat!("../../../oracle/assets/icons/", $file))
+        include_bytes!(concat!("../../../assets/icons/", $file))
     };
 }
 

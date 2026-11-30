@@ -26,7 +26,7 @@ fn vector_text(vectors: &Vectors, id: &str) -> String {
         .cases
         .iter()
         .find(|case| case.id == id)
-        .unwrap_or_else(|| panic!("oracle/l1/core/redactString.json has {id}"));
+        .unwrap_or_else(|| panic!("testdata/l1/core/redactString.json has {id}"));
     plain(&case.args[1]).as_str().unwrap().to_owned()
 }
 

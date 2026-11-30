@@ -126,14 +126,7 @@ pub fn run(args: &[String]) -> Result<()> {
         version: version.clone(),
         project: text(&layout.root),
         dist: text(&layout.out),
-        icon: text(
-            &layout
-                .root
-                .join("oracle")
-                .join("assets")
-                .join("icons")
-                .join("app.ico"),
-        ),
+        icon: text(&layout.root.join("assets").join("icons").join("app.ico")),
         archive_sha512_hex: String::new(),
         unpacked_bytes,
     };

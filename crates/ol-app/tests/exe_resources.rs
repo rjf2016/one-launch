@@ -134,7 +134,7 @@ fn the_first_icon_group_is_the_apps_icon() {
     let group = groups[0].1;
     let ico = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../oracle/assets/icons/app.ico"
+        "/../../assets/icons/app.ico"
     ))
     .unwrap();
     let images = usize::from(u16_at(&ico, 4));

@@ -11,7 +11,7 @@ const SAFE_USER_FOLDERS: [&str; 4] = ["someone", "placeholder", "public", "defau
 // Cargo.lock is all checksums.
 const LOCK: &str = "Cargo.lock";
 // The oracle's ids, sessions and profile paths are made up but shaped like real ones, and it was scanned when it was captured.
-const SEALED: &str = "oracle/";
+const SEALED: &str = "testdata/";
 const NEVER_MADE_UP: [&str; 3] = ["private-key", "github-token", "authorization"];
 
 pub fn check(files: &[String]) -> Result<Vec<String>> {
@@ -595,7 +595,7 @@ mod tests {
             assert!(problem.starts_with("notes/ghs_…"), "{problem}");
             assert!(!problem.contains(&token) && !problem.contains(&hex));
         }
-        let in_the_oracle = check(&[format!("oracle/{token}/acct_{hex}_grid.png")]).unwrap();
+        let in_the_oracle = check(&[format!("testdata/{token}/acct_{hex}_grid.png")]).unwrap();
         assert_eq!(in_the_oracle.len(), 1, "{in_the_oracle:?}");
         assert!(in_the_oracle[0].contains(&hex) && !in_the_oracle[0].contains(&token));
     }

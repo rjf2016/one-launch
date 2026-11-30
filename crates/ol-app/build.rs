@@ -2,7 +2,7 @@
 
 include!("src/latch.rs");
 
-const ICON: &str = "../../oracle/assets/icons/app.ico";
+const ICON: &str = "../../assets/icons/app.ico";
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");

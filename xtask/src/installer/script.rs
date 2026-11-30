@@ -287,8 +287,7 @@ mod tests {
     use crate::workspace;
 
     fn oracle() -> Value {
-        serde_json::from_str(&workspace::read("oracle/takeover/nsis/defines.json").unwrap())
-            .unwrap()
+        serde_json::from_str(&workspace::read("installer/upstream/defines.json").unwrap()).unwrap()
     }
 
     fn placeholder_build() -> Build {
@@ -350,7 +349,7 @@ mod tests {
             version: "1.0.0-beta.4".to_owned(),
             project: "D:\\a\\repo".to_owned(),
             dist: "D:\\a\\repo\\target\\installer\\out".to_owned(),
-            icon: "D:\\a\\repo\\oracle\\assets\\icons\\app.ico".to_owned(),
+            icon: "D:\\a\\repo\\assets\\icons\\app.ico".to_owned(),
             archive_sha512_hex: "AB01".to_owned(),
             unpacked_bytes: 10 * 1024 * 1024 + 1,
         };

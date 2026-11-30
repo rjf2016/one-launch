@@ -5,9 +5,9 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 pub const TEMPLATES: &str = "installer/nsis";
-pub const ORACLE_TEMPLATES: &str = "oracle/takeover/nsis/templates";
+pub const ORACLE_TEMPLATES: &str = "installer/upstream/templates";
 pub const INCLUDE: &str = "installer/installer.nsh";
-pub const ORACLE_INCLUDE: &str = "oracle/takeover/nsis/build/installer.nsh";
+pub const ORACLE_INCLUDE: &str = "installer/upstream/installer.nsh";
 // All preInit may hold: the installer leaves the folder it was started in, which may be the old install folder that the old uninstaller is about to remove.
 const PRE_INIT: &str = "SetOutPath $TEMP";
 const FORBIDDEN: [&str; 9] = [

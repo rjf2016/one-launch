@@ -11,8 +11,8 @@ use super::stage;
 use crate::{spawn, workspace};
 
 pub const TOOLS: &str = "installer/tools.json";
-const PLUGINS: &str = "oracle/takeover/nsis/plugins.json";
-const HELD_BACK: &str = "oracle/takeover/nsis/templates-held-back.json";
+const PLUGINS: &str = "installer/upstream/plugins.json";
+const HELD_BACK: &str = "installer/upstream/templates-held-back.json";
 const USER_AGENT: &str = "one-launch-rs-installer-build";
 
 #[derive(Deserialize)]

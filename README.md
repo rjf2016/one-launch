@@ -28,9 +28,9 @@ Installing this version over the Electron version of One Launch (1.0.0-beta.2) t
 | --- | --- |
 | `crates/` | The app, one crate per row of `docs/architecture.md`; `ol-app` builds `OneLaunch.exe` |
 | `docs/` | Developer documentation |
-| `oracle/` | Pin, fixtures, screenshot checklist; Milestone 0 fills in the rest |
-| `spikes/` | The proofs of Milestone 1, `s01` to `s12`. Not default members, and no crate depends on one |
-| `installer/` | The NSIS installer's sources, its licence notices and the scripts that test it on GitHub's runners |
+| `assets/` | The icons and the What's New image the app and the installer build embed |
+| `testdata/` | What the tests read: fixtures of the data folder and of the launchers' files, recorded cases, recorded runs on fake launchers, update recordings, the fake-launcher scenarios |
+| `installer/` | The NSIS installer's sources, electron-builder's upstream copy they are checked against, its licence notices and the scripts that test it on GitHub's runners |
 | `xtask/` | `cargo xtask`: the checks, the installer build, `latest.yml`, licence notices, the release tool |
 | `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `tools.toml` | The pins: every dependency at an exact version, the Rust toolchain, the cargo tools |
 | `deny.toml`, `clippy.toml`, `rustfmt.toml` | Banned crates, accepted licences and sources; banned calls; formatting |

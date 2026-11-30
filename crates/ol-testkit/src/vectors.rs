@@ -31,7 +31,7 @@ impl Vectors {
         let path = crate::oracle(relative);
         let text = fs::read_to_string(&path).expect("the vector file could not be read");
         let root: Value = serde_json::from_str(&without_unpaired_escapes(&text))
-            .unwrap_or_else(|error| panic!("oracle/{relative} is not JSON: {error}"));
+            .unwrap_or_else(|error| panic!("testdata/{relative} is not JSON: {error}"));
         let function = root["function"]
             .as_str()
             .expect("a vector file names its function")
@@ -152,13 +152,13 @@ pub fn bytes(arg: &Value) -> Vec<u8> {
         return STANDARD.decode(encoded).expect("a $bytes value is base64");
     }
     if let Some(file) = arg.get("$file").and_then(Value::as_str) {
-        let path = workspace_root().join("oracle").join(file);
-        let read = fs::read(&path).unwrap_or_else(|_| panic!("oracle/{file} could not be read"));
+        let path = workspace_root().join("testdata").join(file);
+        let read = fs::read(&path).unwrap_or_else(|_| panic!("testdata/{file} could not be read"));
         let recorded = arg["sha256"].as_str().expect("a $file names its digest");
         assert_eq!(
             sha256_hex(&read),
             recorded,
-            "oracle/{file} is not the file recorded"
+            "testdata/{file} is not the file recorded"
         );
         return read;
     }

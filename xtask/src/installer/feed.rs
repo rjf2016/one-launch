@@ -29,7 +29,7 @@ mod tests {
 
     #[test]
     fn latest_yml_has_the_fixtures_shape_to_the_byte() {
-        let fixture = workspace::read("oracle/fixtures/updates/latest-unsigned.yml").unwrap();
+        let fixture = workspace::read("testdata/fixtures/updates/latest-unsigned.yml").unwrap();
         let field = |name: &str| {
             fixture
                 .lines()

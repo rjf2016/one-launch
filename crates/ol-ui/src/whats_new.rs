@@ -22,7 +22,7 @@ const PAGE_STEP: f32 = 0.875;
 
 const PICTURES: &[(&str, &[u8])] = &[(
     "beta-3.png",
-    include_bytes!("../../../oracle/assets/whats-new/beta-3.png"),
+    include_bytes!("../../../assets/whats-new/beta-3.png"),
 )];
 
 pub struct WhatsNewDone;

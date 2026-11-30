@@ -5,14 +5,14 @@ use ol_platform_api::http::{HttpError, HttpRequest, HttpResponse, KEY_HEADER};
 use ol_platform_fake::http::{json, picture, status};
 
 const UNAUTHORIZED: &str =
-    include_str!("../../../oracle/fixtures/external/steamgriddb/unauthorized.json");
+    include_str!("../../../testdata/fixtures/external/steamgriddb/unauthorized.json");
 const AUTOCOMPLETE: &str =
-    include_str!("../../../oracle/fixtures/external/steamgriddb/autocomplete-rocket-league.json");
+    include_str!("../../../testdata/fixtures/external/steamgriddb/autocomplete-rocket-league.json");
 const GRIDS: &str =
-    include_str!("../../../oracle/fixtures/external/steamgriddb/grids-steam-252950.json");
+    include_str!("../../../testdata/fixtures/external/steamgriddb/grids-steam-252950.json");
 const HEROES: &str =
-    include_str!("../../../oracle/fixtures/external/steamgriddb/heroes-game-5267.json");
-const EMPTY: &str = include_str!("../../../oracle/fixtures/external/steamgriddb/empty.json");
+    include_str!("../../../testdata/fixtures/external/steamgriddb/heroes-game-5267.json");
+const EMPTY: &str = include_str!("../../../testdata/fixtures/external/steamgriddb/empty.json");
 
 // A key that begins so is refused, so a run can show what a refused key looks like. Any other key is taken.
 pub const REFUSED_KEY_PREFIX: &str = "rejected";

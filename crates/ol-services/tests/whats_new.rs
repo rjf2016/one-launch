@@ -39,7 +39,7 @@ fn a_start_picks_the_notes_the_electron_app_picks() {
 #[test]
 fn the_notes_are_the_ones_the_electron_app_ships() {
     let recorded: Value = serde_json::from_str(
-        &std::fs::read_to_string(ol_testkit::oracle("assets/whats-new.json")).expect("the notes"),
+        &std::fs::read_to_string(ol_testkit::oracle("whats-new.json")).expect("the notes"),
     )
     .expect("JSON");
     let recorded_versions: Vec<&str> = recorded["releases"]
