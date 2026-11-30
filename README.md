@@ -21,6 +21,8 @@ Installing this version over the Electron version of One Launch (1.0.0-beta.2) t
 | `docs/launchers/riot.md` | The rules for the Riot Client and Vanguard, which no change may break |
 | `docs/fake-launchers.md` | Running the app on simulated launchers; the scenario and `knobs.json` format |
 | `docs/gpui.md` | The GPUI pin, its features, licences, and how to move it |
+| `docs/installer-contract.md` | What the installer, uninstaller and updater guarantee, so an installed 1.0.0-beta.2 updates in place and an older build can replace this one; the ids the installer checks print |
+| `docs/vault-format.md` | How the vault key and the sealed values sit on disk |
 
 ## Folders
 

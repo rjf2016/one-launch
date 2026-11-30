@@ -6,7 +6,7 @@ The UI is built on GPUI, taken from crates.io as `gpui-pre`, with GPUI Kit for t
 
 Do not write GPUI code from memory: its API changes between versions. Copy from code in this repository that already compiles against the pin, or read the pinned source in the cargo registry (`gpui-pre-0.3.12`, `gpui-base-0.9.1` and their siblings under `~/.cargo/registry/src/`) and name the file you took the pattern from.
 
-Only `ol-ui-kit`, `ol-ui`, `ol-automation` and `ol-app` may depend on GPUI. `cargo xtask check` fails when any other crate reaches a `gpui` package (see `architecture.md`).
+Only `ol-ui-kit`, `ol-ui` and `ol-app` may depend on GPUI. `cargo xtask check` fails when any other crate reaches a `gpui` package (see `architecture.md`).
 
 ## The pins
 
