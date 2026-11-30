@@ -19,6 +19,8 @@ Installing this version over the Electron version of One Launch (1.0.0-beta.2) t
 | `docs/data-folder.md` | The data folder, the database schema, the vault, the switch journal, launcher-file snapshots, logs |
 | `docs/known-gaps.md` | Known limits and accepted behaviour; check here before reporting a bug |
 | `docs/launchers/riot.md` | The rules for the Riot Client and Vanguard, which no change may break |
+| `docs/launchers/steam.md`, `epic.md`, `battlenet.md` | What a switch and its restore read and write for that launcher, and what they never touch |
+| `docs/privacy.md` | What leaves the PC and what never does; the rules for looking at processes and writing launcher-owned state, for every launcher |
 | `docs/fake-launchers.md` | Running the app on simulated launchers; the scenario and `knobs.json` format |
 | `docs/gpui.md` | The GPUI pin, its features, licences, and how to move it |
 | `docs/installer-contract.md` | What the installer, uninstaller and updater guarantee, so an installed 1.0.0-beta.2 updates in place and an older build can replace this one; the ids the installer checks print |
