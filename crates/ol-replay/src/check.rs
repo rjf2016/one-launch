@@ -30,26 +30,18 @@ pub fn recorded(folder: &str, name: &str) -> Value {
 }
 
 // The version the expectations were recorded at, which a fresh database counts as seen.
-fn pinned_version() -> String {
-    fs::read_to_string(oracle("PIN"))
-        .unwrap()
-        .lines()
-        .find_map(|line| line.strip_prefix("version = "))
-        .expect("oracle/PIN names a version")
-        .to_owned()
-}
+const RECORDED_VERSION: &str = "1.0.0-beta.3";
 
 // A script replayed, and what was recorded for it.
 fn replay(name: &str) -> (Value, Value) {
     let rules = recorded("normalisation", name);
     let clock = OffsetDateTime::parse(rules["clock"].as_str().unwrap(), &Rfc3339).unwrap();
     let scratch = Scratch::new("replay-check");
-    let version = pinned_version();
     let setup = Setup {
         scenarios: &oracle("fixtures/dev-only/fake-launchers"),
         fixtures: &oracle("fixtures/launchers"),
         scratch: scratch.path(),
-        version: &version,
+        version: RECORDED_VERSION,
         clock,
     };
     let script = recorded("scripts", name);
