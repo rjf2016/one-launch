@@ -62,7 +62,7 @@ The process port is `WindowsProcesses`, in `crates/ol-platform-win/src/processes
 6. **Kill** ends the image's processes with what they started, unless the caller asks for the image alone (`tree: false`, as the Battle.net and Riot kills do). A child counts only when its parent is older than it, because Windows reuses ids. Never One Launch itself or any process it descends from. Each target is opened with `PROCESS_TERMINATE | PROCESS_SYNCHRONIZE` (and `PROCESS_QUERY_LIMITED_INFORMATION` to read its start time), checked to be the same process (id and start time unchanged), then ended with `TerminateProcess(1)`. A process already gone is not a failure. Only processes with the image name count as denied or failed: `PROCESS_ACCESS_DENIED` when denied, "Could not end <image> (Windows error <code>)" when failed.
 7. **Close and kill** act only in this app's own Windows session, and refuse while the image also runs under another user.
 8. **Start** runs a program by its full path, detached, and returns once the process exists; a failure reads "Could not start <image> (Windows error <code>)".
-9. **Image names**: every name must match `^[A-Za-z0-9_.-]+(?: [A-Za-z0-9_.-]+)*$` (single spaces inside, for `Riot Client.exe`); any other is refused.
+9. **Image names** are fixed in the code. For a close or a kill the port refuses a blank name, one longer than 260 bytes, one holding `\`, `/`, `:` or a NUL, and a protected one. No other shape is checked, because no shell or other program sees a name: the port only compares it with the names in the kernel's table.
 10. **A close or a kill never passes for done** on an answer the app did not understand.
 11. **Error text never holds a command line.** It is fixed words and the Windows error code. A password argument (`ProcessArg::Secret`) is never printed.
 12. **Access denied** reads, word for word: "Windows would not let One Launch close <image>. It is most likely running as administrator: close it yourself, or start One Launch as administrator too, then try again." (`ProcessError::AccessDenied`, `crates/ol-platform-api/src/ports.rs`).
@@ -73,14 +73,8 @@ The process port is `WindowsProcesses`, in `crates/ol-platform-win/src/processes
 The registry port is `WindowsRegistry`, in `crates/ol-platform-win/src/registry.rs`.
 
 1. **Hives**: `HKCU` and `HKLM` only. Writes go under `HKCU` alone; a write under `HKLM` is refused.
-2. **Writes happen only inside a switch and a backup restore**: `run_switch`, its rollback included, and `restore_backup`, through the write functions in `crates/ol-services/src/switch.rs`. The same holds for launcher-owned files. No other code calls a writer port (`RegistryWriter`, `FileWriter`) on launcher-owned state.
+2. **Launcher-owned registry values are written only inside a switch and a backup restore**: `run_switch`, its rollback included, and `restore_backup`, through the write functions in `crates/ol-services/src/switch.rs`. The same holds for launcher-owned files. No other code calls a writer port (`RegistryWriter`, `FileWriter`) on launcher-owned state. The only other registry writes are to One Launch's own entry for Start with Windows: it sets or removes the Run value `OneLaunch` and removes Task Manager's mark for it ([known-gaps.md](known-gaps.md#installed-copy)).
 3. **No program runs for the registry**: no `reg.exe`, `cmd.exe` or PowerShell, so the data never meets a shell and no program is looked up on `PATH`. The port calls the Windows registry API, in the 64-bit view.
-4. **Refused characters and shapes**:
-   - every key segment and value name must match `^[\w .(){}-]*\w[\w .(){}-]*$` (at least one word character, so `.` and `..` never pass);
-   - string data must hold no control character and no double quote, and be at most 1024 characters;
-   - binary data must be 1 to 16384 bytes, given as hex pairs;
-   - a search text must match `^[\w .-]{3,64}$`;
-   - a subkey name Windows itself reported may hold anything but `\`, `"` or a control character, 1 to 255 characters, and not `.` or `..`;
-   - a DWORD is an integer from 0 to 0xFFFFFFFF.
+4. **Refused characters**: a key name, a value name or text data that holds a NUL is refused, because a name or a text is read only up to its first NUL. Binary data must be given as hex pairs, and a DWORD is 32 bits by its type. No other shape is checked, because no shell sees the names or the data (rule 3); text data may hold a double quote, as One Launch's own Run value for Start with Windows does.
 5. **Reads**: a key or value that is not there reads as absent. Any other failure is an error, never "absent".
 6. **Write failures** name what failed and the Windows error code, never the data. Deleting a value that is not there is a success.

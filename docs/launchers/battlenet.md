@@ -32,7 +32,7 @@ How they are written:
 - The token bytes are decrypted from the vault at the moment of the write (`write_registry`) and nowhere else except the restore. They are a DPAPI blob bound to this Windows user, never shown or logged.
 - `Battle.net.config` is rewritten only when the unmodified document writes back to the exact bytes it was read from. The layout is read off the file and reproduced: the line ending, the indent width of the first indented key, the newline after the last brace, `\/` escapes and the byte order mark. A file that does not, one that is not UTF-8 text, or one with no `Client` section is left alone ("does not round-trip through the JSON writer, so One Launch will not rewrite it", "has no Client section"), and the switch ends in the hand-over. Every other byte is left alone.
 - It goes to a new temporary file in the same folder (`<file>.onelaunch-<pid>-<n>-<time>.tmp`), which is then renamed over the original.
-- The file is never created. When it is missing the step is skipped; the client writes it at its next exit.
+- A switch never creates the file. When it is missing the step is skipped; the client writes it at its next exit. A restore, a rollback included, puts a snapshot's copy back even where the file has gone since: that copy is the client's own whole file, not one One Launch made up.
 
 ### Restore
 

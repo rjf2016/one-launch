@@ -33,7 +33,7 @@ How each file is written:
 - A key that is there is replaced where it stands, and a second line of the same key is dropped. A key that is not there goes after the section's last entry, before its blank lines. A section that is not there is made at the end of the file. Removing a key deletes its lines.
 - Every other line, the line ending, whether the file ends in a newline, the byte order mark and the order of the sections are kept byte for byte. Every other byte is left alone.
 - It goes to a new temporary file in the same folder (`<file>.onelaunch-<pid>-<n>-<time>.tmp`), which is then renamed over the original.
-- The settings file is never created: a file with only the two sections loses every per-account setting, and the launcher does not sign in from it. With no settings file the switch is refused.
+- A switch never creates the settings file: a file with only the two sections loses every per-account setting, and the launcher does not sign in from it. With no settings file the switch is refused. A restore, a rollback included, puts a snapshot's copy back even where the file has gone since: that copy is the launcher's own whole file, not one with only the two sections.
 - The saved sign-in is decrypted only inside the write step (`write_session`), written once and dropped. It is never logged or shown; plans and the UI show a SHA-256 fingerprint (its first 8 hex digits) and a length.
 
 ### Restore

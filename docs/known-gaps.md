@@ -133,7 +133,7 @@ Installed copies of the Electron version 1.0.0-beta.2 are taken over in place, a
 
 ## Battle.net
 
-- A switch writes three things and nothing else: the stored token as a binary value under `HKCU\Software\Blizzard Entertainment\Battle.net\UnifiedAuth`, the removal of every other value under that key, and `%APPDATA%\Battle.net\Battle.net.config` with the login moved to the front of `Client.SavedAccountNames`. The file is rewritten only when reading it and writing it back gives its own bytes; otherwise it is left and the switch ends in the hand-over.
+- A switch writes three things and nothing else: the stored token as a binary value under `HKCU\Software\Blizzard Entertainment\Battle.net\UnifiedAuth`, the removal of every other token value under that key (a binary value of hex digits; a value of another type is left alone), and `%APPDATA%\Battle.net\Battle.net.config` with the login moved to the front of `Client.SavedAccountNames`. The file is rewritten only when reading it and writing it back gives its own bytes; otherwise it is left and the switch ends in the hand-over.
 - A saved token rests in two places: the column `blob_enc` of `launcher_sessions`, and a snapshot's manifest, where `meta.unifiedAuth` holds each value sealed. A snapshot's copy of `Battle.net.config` is in the clear: it holds saved logins and no token. In memory a token is wiped after use (`TokenValue`, `Secret`). The test `a_saved_token_is_under_the_clients_key_and_encrypted_in_the_data_folder_and_nowhere_else` of `ol-api` holds a switch, its plan, job, errors, the fake machine's log and every file of the data folder to that.
 - The plan names no command. The registry port writes with `RegSetValueExW` and removes with `RegDeleteValueW`, so the token step and the sign-out step name neither "(reg add /t REG_BINARY)" nor "(reg delete)"; the rest of their text is as recorded. `without_the_commands_this_build_never_runs` in `crates/ol-adapters/tests/battlenet_plans.rs` holds the plans to that.
 - Only the health check reads `aggregate.json` (`parse_aggregate`).
@@ -201,7 +201,7 @@ Installed copies of the Electron version 1.0.0-beta.2 are taken over in place, a
 - A link is handed to Windows only when it is a `steam://`, `com.epicgames.launcher://` or `battlenet://` link of plain characters.
 - The registry port writes only under HKCU.
 - A registry value of a kind the ports do not know (`REG_MULTI_SZ`, `REG_QWORD`, `REG_NONE` and the like) is passed over by `list_values` and is no number for `get_dword`. Values are listed in the order of their lower-cased names.
-- A value whose name is not whole UTF-16 text or holds a NUL is left out of `list_values`, and a key or value name with a NUL is refused. So a Battle.net switch or restore, which removes every value listed under `UnifiedAuth`, cannot remove such a value, nor one of an unknown kind.
+- A value whose name is not whole UTF-16 text or holds a NUL is left out of `list_values`, and a key or value name with a NUL is refused. So a Battle.net switch or restore, which removes every other token value listed under `UnifiedAuth`, cannot remove such a value, nor one of an unknown kind.
 - No `reg.exe`, PowerShell or `cmd.exe` runs for the registry or the processes.
 
 ## Clipboard
