@@ -637,6 +637,51 @@ fn a_running_client_is_closed_by_its_window_once_the_user_has_said_yes() {
 }
 
 #[test]
+fn a_process_list_that_cannot_be_read_stops_a_switch_that_would_close_the_client_and_touches_nothing()
+ {
+    let knobs = json!({ "knobs": { "battlenet": { "runningAs": account_id_of(MAIN) } } });
+    let fakes = fakes(Some(&knobs));
+    let (alt, game) = (fakes.account(ALT), fakes.game());
+    let folder = game.install_path.clone().expect("the scan found the game");
+    fakes
+        .fake
+        .processes
+        .add_to_table("Game.exe", &format!("{folder}\\Game.exe"));
+    let (tokens, config) = (fakes.tokens(), fs::read(fakes.config_file()).unwrap());
+
+    fakes.fake.processes.fail_listings(true);
+    let refused = block_on(fakes.backend.launch_preflight(&alt.id, Some(&game.id)))
+        .err()
+        .expect("a refusal");
+    assert_eq!(
+        (refused.code, refused.message.as_str()),
+        (
+            "ADAPTER_FAILED",
+            "Battle.net: The process list could not be read (access denied)"
+        )
+    );
+    let unconfirmed = fakes.play_with(ALT, false).err().expect("a refusal");
+    assert_eq!(
+        (unconfirmed.code, unconfirmed.message),
+        (refused.code, refused.message)
+    );
+    assert!(asked_of_the_machine(&fakes).is_empty());
+    assert!(fakes.tokens() == tokens);
+    assert!(fs::read(fakes.config_file()).unwrap() == config);
+
+    fakes.fake.processes.fail_listings(false);
+    let preflight = block_on(fakes.backend.launch_preflight(&alt.id, Some(&game.id))).unwrap();
+    assert_eq!(
+        preflight.close_message,
+        Some(format!(
+            "Battle.net is running {}. Switching closes Battle.net; the game keeps running.",
+            game.name
+        ))
+    );
+    fakes.backend.shut_down();
+}
+
+#[test]
 fn a_client_that_runs_as_the_account_is_left_alone_and_the_game_starts_at_once() {
     let knobs = json!({ "knobs": { "battlenet": { "runningAs": account_id_of(MAIN) } } });
     let fakes = fakes(Some(&knobs));

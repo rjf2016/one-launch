@@ -464,9 +464,7 @@ impl<'a> SteamAdapter<'a> {
                 source: RunningGameSource::Launcher,
             }));
         }
-        let Ok(processes) = self.platform.processes.list_processes() else {
-            return Ok(None);
-        };
+        let processes = self.platform.processes.list_processes()?;
         if processes.is_empty() {
             return Ok(None);
         }

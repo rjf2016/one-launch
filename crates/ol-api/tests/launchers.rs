@@ -479,6 +479,53 @@ fn a_switch_that_would_close_steam_asks_first_and_preview_mode_refuses_any() {
 }
 
 #[test]
+fn a_process_list_that_cannot_be_read_stops_a_switch_that_would_close_steam_and_touches_nothing() {
+    let running = json!({ "knobs": { "steam": { "runningAs": "user_1" } } });
+    let fakes = fakes(Some(&running));
+    block_on(fakes.backend.rescan()).unwrap();
+    let installed = block_on(fakes.backend.installed_games(LauncherId::Steam)).unwrap();
+    let game = &installed[0];
+    fakes
+        .fake
+        .processes
+        .add_to_table("Game.exe", &format!("{}\\Game.exe", game.install_path));
+    let (account, game_id) = (fakes.account("user_3"), fakes.game());
+    let start = StartLaunch {
+        account_id: account.clone(),
+        game_id: Some(game_id.clone()),
+        confirm_close: false,
+    };
+
+    fakes.fake.processes.fail_listings(true);
+    let unread = (
+        "ADAPTER_FAILED",
+        "Steam: The process list could not be read (access denied)".to_owned(),
+    );
+    assert_eq!(
+        refusal(block_on(
+            fakes.backend.launch_preflight(&account, Some(&game_id))
+        )),
+        unread
+    );
+    assert_eq!(refusal(block_on(fakes.backend.start_launch(start))), unread);
+    assert!(
+        fakes.fake.log.snapshot().is_empty(),
+        "a refusal touches nothing"
+    );
+
+    fakes.fake.processes.fail_listings(false);
+    let preflight = block_on(fakes.backend.launch_preflight(&account, Some(&game_id))).unwrap();
+    assert_eq!(
+        preflight.close_message,
+        Some(format!(
+            "Steam is running {}. Switching closes Steam and the game; unsaved progress in the game is lost.",
+            game.name
+        ))
+    );
+    fakes.backend.shut_down();
+}
+
+#[test]
 fn a_first_sign_in_as_another_account_steam_knows_is_not_taken_for_the_account() {
     let other = recorded_login_users()
         .iter()

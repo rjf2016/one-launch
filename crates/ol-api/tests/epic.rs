@@ -595,6 +595,50 @@ fn a_running_launcher_is_closed_by_its_window_once_the_user_has_said_yes() {
 }
 
 #[test]
+fn a_process_list_that_cannot_be_read_stops_a_switch_that_would_close_the_launcher_and_touches_nothing()
+ {
+    let knobs = json!({ "knobs": { "epic": { "runningAs": account_id_of(MAIN) } } });
+    let fakes = fakes(Some(&knobs));
+    let (alt, game) = (fakes.account(ALT), fakes.game());
+    let folder = game.install_path.clone().expect("the scan found the game");
+    fakes
+        .fake
+        .processes
+        .add_to_table("Game.exe", &format!("{folder}\\Game.exe"));
+    let before = fs::read(fakes.settings_file()).unwrap();
+
+    fakes.fake.processes.fail_listings(true);
+    let refused = block_on(fakes.backend.launch_preflight(&alt.id, Some(&game.id)))
+        .err()
+        .expect("a refusal");
+    assert_eq!(
+        (refused.code, refused.message.as_str()),
+        (
+            "ADAPTER_FAILED",
+            "Epic Games: The process list could not be read (access denied)"
+        )
+    );
+    let unconfirmed = fakes.play_with(ALT, false).err().expect("a refusal");
+    assert_eq!(
+        (unconfirmed.code, unconfirmed.message),
+        (refused.code, refused.message)
+    );
+    assert!(asked_of_the_machine(&fakes).is_empty());
+    assert!(fs::read(fakes.settings_file()).unwrap() == before);
+
+    fakes.fake.processes.fail_listings(false);
+    let preflight = block_on(fakes.backend.launch_preflight(&alt.id, Some(&game.id))).unwrap();
+    assert_eq!(
+        preflight.close_message,
+        Some(format!(
+            "Epic Games Launcher is running {}. Switching closes the launcher and the game; unsaved progress in the game is lost.",
+            game.name
+        ))
+    );
+    fakes.backend.shut_down();
+}
+
+#[test]
 fn an_edit_after_the_dialog_s_check_makes_the_start_check_again() {
     let knobs = json!({ "knobs": { "epic": { "runningAs": account_id_of(ALT) } } });
     let fakes = fakes(Some(&knobs));
