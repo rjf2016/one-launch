@@ -50,7 +50,7 @@ impl EpicMachine {
     }
 }
 
-// The folders the Electron app falls back to where Windows names none. A run on this PC's launchers never gets them: `Launchers::in_folders` takes the folders Windows names, and the app does not start without them.
+// Fallback folders for where Windows names none. A run on this PC's launchers never gets them: `Launchers::in_folders` takes the folders Windows names, and the app does not start without them.
 fn guessed_folders() -> LauncherFolders {
     LauncherFolders {
         app_data: r"C:\AppData\Roaming".to_owned(),
@@ -324,7 +324,7 @@ impl Adapter<'_> {
 }
 
 impl Launchers {
-    // With the folders the Electron app falls back to, for a machine whose folders are put in afterwards: the fakes and the tests.
+    // With the fallback folders, for a machine whose folders are put in afterwards: the fakes and the tests.
     pub fn on(platform: Platform, vault: Arc<dyn Vault + Send + Sync>) -> Self {
         Self::in_folders(platform, vault, &guessed_folders())
     }

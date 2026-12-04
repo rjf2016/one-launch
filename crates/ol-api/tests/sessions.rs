@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Saving the sign-in a launcher holds now from an account's page, and forgetting a saved one, on fake launchers: a save leaves the row and the sealed sign-in a switch leaves for the same state, reads the launcher and writes nothing to it, and refuses with the Electron app's words; a forget takes the account's row and nothing else.
+// Saving the sign-in a launcher holds now from an account's page, and forgetting a saved one, on fake launchers: a save leaves the row and the sealed sign-in a switch leaves for the same state, reads the launcher and writes nothing to it; a forget takes the account's row and nothing else.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -18,7 +18,7 @@ use ol_model::{Account, JobState, LaunchJob, LauncherId, LauncherSession};
 use ol_platform_fake::RegistryValue;
 use ol_sim::FakeLaunchers;
 use ol_store::{Store, database_path};
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::{FakeVault, Vault};
 use serde_json::{Value, json};
 use time::macros::datetime;
@@ -130,8 +130,8 @@ fn fakes_with(prepare: &dyn Fn(&std::path::Path)) -> Fakes {
     let scratch = Scratch::new("api-sessions");
     let launchers_dir = scratch.join("launchers");
     ol_sim::lay_down(
-        &oracle(SCENARIO),
-        &oracle("fixtures/launchers"),
+        &testdata(SCENARIO),
+        &testdata("fixtures/launchers"),
         &launchers_dir,
     )
     .unwrap();
@@ -370,7 +370,7 @@ fn a_save_for_another_account_than_the_one_signed_in_is_refused_and_stores_nothi
 }
 
 #[test]
-fn a_save_is_refused_with_the_electron_apps_words_when_there_is_nothing_to_save() {
+fn a_save_is_refused_in_fixed_words_when_there_is_nothing_to_save() {
     let fakes = fakes_with(&|launchers| fs::remove_file(launchers.join(EPIC_SETTINGS)).unwrap());
     assert_eq!(
         refusal(fakes.capture(LauncherId::Epic, "main@example.com")),

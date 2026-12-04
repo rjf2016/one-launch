@@ -1,10 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Each of the 23 recordings of the Electron app's update service in `oracle/l2/updates`, replayed step by step through the machine, with the real check and download on a scripted GitHub, a fake clock, a fake installer and a scratch pending folder.
-//
-// The recordings were made on a generic loopback feed, and the app asks GitHub. So a recorded `GET /latest.yml` stands for two requests here, `GET /rjf2016/one-launch/releases/latest` and then `GET /rjf2016/one-launch/releases/download/<tag>/latest.yml`, and a recorded `GET /<installer>` for `GET /rjf2016/one-launch/releases/download/<tag>/<installer>`. The scripted GitHub answers the latest release with `{"tag_name":"v1.0.0-beta.4"}` at once, without the redirects that have tests of their own in `update_check.rs` and `update_download.rs`. A feed that is not listening fails every request with a connection failure, and such a request never reached a feed, so it is not counted, as the recording counts none. A feed with `feed.status` answers every request with that status, so the check ends at its first request: a recorded `GET /latest.yml` answered with that status stands for the first of its two requests alone. `manifest: null` means the latest release is answered and `latest.yml` is a 404. Every request the port sends is a GET.
-//
-// Lines of the scope `main:updater` are electron-updater's or its test feed's and have no counterpart here; they are left out. `feed.keys` names the trusted keys by id, `[]` is none; the running version is the recording's `app.version`.
+// The recordings in testdata/l2/updates were made on a loopback feed, so on the scripted GitHub here a recorded `GET /latest.yml` stands for the latest release and then its `latest.yml`, and a recorded `GET /<installer>` for that release's download; the README beside them gives the rest of the mapping.
 
 use std::collections::VecDeque;
 use std::fs;
@@ -26,7 +22,7 @@ use ol_services::updates::check::check;
 use ol_services::updates::download::download;
 use ol_services::updates::manifest::{ManifestFile, ReleaseKey};
 use ol_services::updates::service::{UpdateEffect, Updates, UpdatesSetup};
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use semver::Version;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -193,7 +189,7 @@ struct Replay {
 
 fn trusted(ids: &[Value]) -> Vec<(String, String)> {
     let keys: Value = serde_json::from_str(
-        &fs::read_to_string(oracle("fixtures/updates/README-keys.json")).unwrap(),
+        &fs::read_to_string(testdata("fixtures/updates/README-keys.json")).unwrap(),
     )
     .unwrap();
     ids.iter()
@@ -298,7 +294,7 @@ fn installer_answer(
 
 impl Replay {
     fn new(condition: &str) -> Self {
-        let path = oracle(&format!("l2/updates/{condition}.json"));
+        let path = testdata(&format!("l2/updates/{condition}.json"));
         let recording: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
         let app = &recording["app"];
         let feed = &recording["feed"];
@@ -566,7 +562,7 @@ impl Replay {
         self.check_folder();
     }
 
-    // What a run leaves in the folder is advisory by the README. Here the pending folder holds the installer alone after `ready`, without electron-updater's `update-info.json`, and nothing after a failure or a cancel.
+    // The installer alone after `ready`, whatever else the recording lists beside it, and nothing after a failure or a cancel.
     fn check_folder(&self) {
         let recorded = self.recording["recorded"]["dataFolder"]["updateCache"]
             .as_array()
@@ -626,7 +622,7 @@ macro_rules! recordings {
         fn every_recording_is_replayed() {
             let mut named = vec![$($condition),*];
             named.sort_unstable();
-            let mut on_disk: Vec<String> = fs::read_dir(oracle("l2/updates"))
+            let mut on_disk: Vec<String> = fs::read_dir(testdata("l2/updates"))
                 .unwrap()
                 .map(|entry| entry.unwrap().path())
                 .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
@@ -692,7 +688,7 @@ fn a_pending_folder_that_is_not_there_holds_nothing() {
     assert_eq!(replay.pending_files(), Vec::<String>::new());
 }
 
-// The recorded installer request was held open until quit; here the cancel ends it and removes the temp file (triage X-18), and the request still counts as asked. The folder is empty right after the cancel.
+// The recorded installer request was held open until quit; here the cancel ends it and removes the temp file, and the request still counts as asked.
 #[test]
 fn auto_off_during_download_ends_the_request_and_leaves_no_temp_file() {
     let replay = Replay::new("auto-off-during-download");

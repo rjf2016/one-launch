@@ -60,7 +60,6 @@ const RECENT_LAUNCHES_MOST: u32 = 50;
 const CHECK_STOPPED: &str = "the update check stopped unexpectedly";
 const DOWNLOAD_STOPPED: &str = "the update download stopped unexpectedly";
 
-// What the Electron app sends across to its page for a failure: a code to act on and a sentence to show.
 #[derive(Clone, PartialEq, Eq, Error)]
 #[error("{message}")]
 pub struct ApiError {
@@ -225,7 +224,7 @@ pub struct SavedSignIn {
 // Hears the launch job each time it changes, on the thread that changed it.
 pub type JobObserver = Arc<dyn Fn(&LaunchJob) + Send + Sync>;
 
-// A setting the backend has just stored, or removed (None): the Electron app's onSettingChanged, which turns the tray icon on and off.
+// A setting just stored, or removed (None); it turns the tray icon on and off.
 pub type SettingChange = (SettingKey, Option<String>);
 
 // What the Diagnostics panel shows of this copy.
@@ -702,7 +701,7 @@ impl BackendStart {
     }
 }
 
-// Before the database or the vault key is opened, so what is kept is what the Electron app left.
+// Before the database or the vault key is opened, so the copy holds what the previous version left.
 fn keep_for_rollback(data_dir: &Path, log: &Log) {
     match data_folder::keep_for_rollback(data_dir) {
         Ok(Kept::Now(files)) if files > 0 => log.info(
@@ -850,12 +849,12 @@ impl Backend {
         self.ask(Command::BackUpDatabase).await
     }
 
-    // Every row of the settings table that is one of the Electron app's nineteen keys, as its settings:getAll answers. The typed reads of `Settings` give each key with its default.
+    // Every settings row under a `SettingKey`; the typed reads of `Settings` give each key with its default.
     pub async fn settings(&self) -> Result<Settings, ApiError> {
         self.ask(Command::Settings).await
     }
 
-    // The Electron app's settings:set: the key's rule first (refused with BAD_REQUEST and its message), then the row, then the settings observer.
+    // The key's rule first (refused with BAD_REQUEST and its message), then the row, then the settings observer.
     pub async fn set_setting(&self, key: SettingKey, value: String) -> Result<(), ApiError> {
         self.ask(|reply| Command::SetSetting(key, value, reply))
             .await
@@ -868,7 +867,7 @@ impl Backend {
             .send_blocking(Command::SetWindowBounds(bounds));
     }
 
-    // Stores a setting as the fake launchers' seed gives it, as the Electron app's seed does: a key only the app sets is passed over, and any other is stored without its rule.
+    // Stores a setting as the fake launchers' seed gives it: a key only the app sets is passed over, and any other is stored without its rule.
     #[cfg(feature = "fake")]
     pub async fn seed_setting(&self, key: SettingKey, value: String) -> Result<(), ApiError> {
         self.ask(|reply| Command::SeedSetting(key, value, reply))
@@ -1054,7 +1053,7 @@ impl Backend {
         self.jobs.is_busy()
     }
 
-    // The refusal of the Electron app's requireIdle, for a step that comes before a request, such as the file dialog of Locate.
+    // The refusal while a job runs, for a step that comes before a request, such as the file dialog of Locate.
     pub fn require_idle(&self) -> Result<(), ApiError> {
         if self.jobs.is_busy() {
             return Err(ServiceError::Busy.into());
@@ -1262,7 +1261,6 @@ impl Backend {
         let _ = self.commands.send_blocking(Command::UseHttp(http));
     }
 
-    // The artwork queue and the Library's state, as the Electron app's artwork:status answers them.
     pub async fn artwork_status(&self) -> Result<ArtworkStatus, ApiError> {
         self.ask(Command::ArtworkStatus).await
     }
@@ -2887,7 +2885,6 @@ impl Serving {
         )?)
     }
 
-    // The launchers are read again, and then, as in the Electron app, the artwork of games that are gone is removed and what is missing is queued.
     fn rescan(&mut self, store: &Store) -> Result<Vec<LibraryScanResult>, ApiError> {
         let scanned = self.scan(store);
         self.artwork.scanned = true;

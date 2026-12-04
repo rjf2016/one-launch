@@ -8,12 +8,12 @@ use ol_api::library::visible;
 use ol_api::{ApiError, Backend};
 use ol_model::{LibrarySort, SettingKey, Sidebar};
 use ol_store::{SCHEMA_VERSION, Store, database_backups_dir, database_path};
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 
 const VERSION: &str = "9.8.7";
 
 fn fixture() -> Scratch {
-    Scratch::with_copy_of("api", &oracle("fixtures/data-folder"))
+    Scratch::with_copy_of("api", &testdata("fixtures/data-folder"))
 }
 
 fn files(folder: &Path) -> Vec<String> {
@@ -101,7 +101,7 @@ fn a_database_that_was_there_keeps_what_it_has_seen() {
 
     let empty = Scratch::new("api");
     fs::copy(
-        oracle("fixtures/db/onelaunch-empty-v5.db"),
+        testdata("fixtures/db/onelaunch-empty-v5.db"),
         database_path(empty.path()),
     )
     .unwrap();
@@ -163,7 +163,7 @@ fn the_copy_of_the_database_lands_in_its_folder() {
 #[test]
 fn a_database_that_cannot_be_opened_is_the_answer_to_every_request() {
     let too_new = Scratch::new("api");
-    let mut bytes = fs::read(oracle("fixtures/db/onelaunch-empty-v5.db")).unwrap();
+    let mut bytes = fs::read(testdata("fixtures/db/onelaunch-empty-v5.db")).unwrap();
     // The schema version is the four bytes at 60 of the file's header.
     bytes[60..64].copy_from_slice(&6_u32.to_be_bytes());
     fs::write(database_path(too_new.path()), &bytes).unwrap();
@@ -200,7 +200,7 @@ fn a_database_that_cannot_be_opened_is_the_answer_to_every_request() {
         );
         assert_eq!(expected.to_string(), message);
         backend.shut_down();
-        // Opening switches the file to the write-ahead journal before it looks at the version, as the Electron app does; nothing past the header may move.
+        // Opening switches the file to the write-ahead journal before it looks at the version; nothing past the header may move.
         let after = fs::read(database_path(scratch.path())).unwrap();
         assert!(after[100..] == kept[100..]);
         assert!(after[60..64] == kept[60..64]);

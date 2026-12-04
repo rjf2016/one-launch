@@ -1,4 +1,4 @@
-// A switch as the user follows it: the adapter's dozen steps in five phases, and the sentences about how a job stands or how it ended. The words are the Electron app's, but for a game that was only handed to its launcher.
+// A switch as the user follows it: the adapter's dozen steps in five phases, and the sentences about how a job stands or how it ended.
 
 use ol_model::{
     JobState, JobStep, JobStepStatus, LaunchJob, LauncherId, RecoveryPhase, SwitchPlan,
@@ -132,7 +132,7 @@ pub fn group_steps(steps: &[JobStep], job_running: bool) -> Vec<Phase<'_>> {
 pub fn sentence(text: &str) -> String {
     let mut letters = text.chars();
     match letters.next() {
-        // The Electron app raises one UTF-16 unit, so a first letter outside the basic plane stays as it is.
+        // One UTF-16 unit is raised, as in JavaScript, so a first letter outside the basic plane stays as it is.
         Some(first) if u32::from(first) <= 0xffff => first.to_uppercase().chain(letters).collect(),
         _ => text.to_owned(),
     }

@@ -2,13 +2,13 @@
 
 use ol_model::{LauncherId, SecretKey};
 use ol_store::{Store, database_path};
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use ol_vault::{FakeVault, PROBE_VALUE, Vault};
 use serde_json::Value;
 
 #[test]
 fn the_secrets_the_passwords_and_the_saved_sign_ins_of_the_fixture_decrypt() {
-    let scratch = Scratch::with_copy_of("fixture", &oracle("fixtures/data-folder"));
+    let scratch = Scratch::with_copy_of("fixture", &testdata("fixtures/data-folder"));
     let (store, _) = Store::open(&database_path(scratch.path())).unwrap();
     let secret = |key| {
         let stored = store.secret(key).unwrap().unwrap();

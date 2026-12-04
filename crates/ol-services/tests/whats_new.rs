@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Every case of oracle/l1 for the order of versions and the choice of the notes a start shows, and the notes themselves against the ones the Electron app ships. The notes of a later version are this app's own.
+// Every recorded case of the order of versions and of the notes a start picks; the notes are held to the recorded ones, apart from those of a newer version.
 
 use std::cmp::Ordering;
 
@@ -9,7 +9,7 @@ use ol_testkit::vectors::{Answer, UNPAIRED, plain, run};
 use serde_json::{Value, json};
 
 #[test]
-fn versions_order_as_in_the_electron_app() {
+fn versions_order_as_the_recorded_cases_order_them() {
     let skipped = [
         ("lone-surrogate-pre.ab", UNPAIRED),
         ("lone-surrogate-pre.ba", UNPAIRED),
@@ -22,7 +22,7 @@ fn versions_order_as_in_the_electron_app() {
 }
 
 #[test]
-fn a_start_picks_the_notes_the_electron_app_picks() {
+fn a_start_picks_the_recorded_notes() {
     run("l1/core/pickWhatsNew.json", &[], |case| {
         let releases = plain(&case.args[0]);
         let releases = releases.as_array().expect("releases");
@@ -37,9 +37,9 @@ fn a_start_picks_the_notes_the_electron_app_picks() {
 }
 
 #[test]
-fn the_notes_are_the_ones_the_electron_app_ships() {
+fn the_notes_are_the_ones_shipped_before() {
     let recorded: Value = serde_json::from_str(
-        &std::fs::read_to_string(ol_testkit::oracle("assets/whats-new.json")).expect("the notes"),
+        &std::fs::read_to_string(ol_testkit::testdata("whats-new.json")).expect("the notes"),
     )
     .expect("JSON");
     let recorded_versions: Vec<&str> = recorded["releases"]

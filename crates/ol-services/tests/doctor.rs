@@ -7,7 +7,7 @@ use ol_model::{Ciphertext, SecretKey, SettingKey};
 use ol_platform_api::{DataProtector, ProtectError};
 use ol_services::doctor::{Database, Key, Probe, Report, Tally, VaultState, examine, run};
 use ol_store::{Store, database_path};
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::{FakeVault, OsCryptVault, PROBE_VALUE, Secret, Vault};
 use zeroize::Zeroizing;
 
@@ -58,7 +58,7 @@ impl DataProtector for AnotherUser {
 }
 
 fn fixture() -> Scratch {
-    Scratch::with_copy_of("doctor", &oracle("fixtures/data-folder"))
+    Scratch::with_copy_of("doctor", &testdata("fixtures/data-folder"))
 }
 
 fn stand_in(data_dir: &Path) -> Report {
@@ -353,7 +353,7 @@ fn a_new_folder_with_nothing_encrypted_needs_no_key() {
 fn the_oldest_database_is_read_and_stays_as_it_is() {
     let scratch = Scratch::new("doctor");
     let file = database_path(scratch.path());
-    fs::copy(oracle("fixtures/db/onelaunch-v1-oldest.db"), &file).unwrap();
+    fs::copy(testdata("fixtures/db/onelaunch-v1-oldest.db"), &file).unwrap();
     let before = snapshot(scratch.path());
     let report = stand_in(scratch.path());
     assert_eq!(

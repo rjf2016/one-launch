@@ -17,7 +17,7 @@ use ol_model::{JobState, JobStepStatus, LaunchJob, LauncherId, SettingKey, Setti
 use ol_platform_api::LauncherFolders;
 use ol_sim::FakeLaunchers;
 use ol_testkit::vectors::Vectors;
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::FakeVault;
 use serde_json::{Value, json};
 use time::macros::datetime;
@@ -88,8 +88,8 @@ fn fakes(knobs: Option<&Value>) -> Fakes {
     let scratch = Scratch::new("api-launchers");
     let launchers_dir = scratch.join("launchers");
     ol_sim::lay_down(
-        &oracle("fixtures/dev-only/fake-launchers/all-four"),
-        &oracle("fixtures/launchers"),
+        &testdata("fixtures/dev-only/fake-launchers/all-four"),
+        &testdata("fixtures/launchers"),
         &launchers_dir,
     )
     .unwrap();
@@ -165,10 +165,9 @@ fn refusal<T>(answer: Result<T, ApiError>) -> (&'static str, String) {
     (error.code, error.message)
 }
 
-// The game the recorded run of the Electron app found in the same scenario.
 fn recorded_steam_game() -> Value {
     let expected: Value =
-        serde_json::from_str(&fs::read_to_string(oracle("l2/expected/play-steam.json")).unwrap())
+        serde_json::from_str(&fs::read_to_string(testdata("l2/expected/play-steam.json")).unwrap())
             .unwrap();
     expected["final"]["db"]["tables"]["games"]
         .as_array()
@@ -179,7 +178,7 @@ fn recorded_steam_game() -> Value {
         .clone()
 }
 
-// The accounts the Electron app reads from the loginusers.vdf the scenario lays down.
+// The accounts read from the loginusers.vdf the scenario lays down.
 fn recorded_login_users() -> Vec<Value> {
     Vectors::load("l1/steam/parseLoginUsers.json")
         .cases
@@ -192,7 +191,7 @@ fn recorded_login_users() -> Vec<Value> {
 
 #[test]
 fn without_launchers_nothing_is_scanned_and_every_launcher_command_says_so() {
-    let scratch = Scratch::with_copy_of("api-launchers", &oracle("fixtures/data-folder"));
+    let scratch = Scratch::with_copy_of("api-launchers", &testdata("fixtures/data-folder"));
     let backend = Backend::start(scratch.path().to_path_buf(), VERSION);
     let before = block_on(backend.library()).unwrap().games.len();
     assert!(block_on(backend.rescan()).unwrap().is_empty());
@@ -480,6 +479,53 @@ fn a_switch_that_would_close_steam_asks_first_and_preview_mode_refuses_any() {
 }
 
 #[test]
+fn a_process_list_that_cannot_be_read_stops_a_switch_that_would_close_steam_and_touches_nothing() {
+    let running = json!({ "knobs": { "steam": { "runningAs": "user_1" } } });
+    let fakes = fakes(Some(&running));
+    block_on(fakes.backend.rescan()).unwrap();
+    let installed = block_on(fakes.backend.installed_games(LauncherId::Steam)).unwrap();
+    let game = &installed[0];
+    fakes
+        .fake
+        .processes
+        .add_to_table("Game.exe", &format!("{}\\Game.exe", game.install_path));
+    let (account, game_id) = (fakes.account("user_3"), fakes.game());
+    let start = StartLaunch {
+        account_id: account.clone(),
+        game_id: Some(game_id.clone()),
+        confirm_close: false,
+    };
+
+    fakes.fake.processes.fail_listings(true);
+    let unread = (
+        "ADAPTER_FAILED",
+        "Steam: The process list could not be read (access denied)".to_owned(),
+    );
+    assert_eq!(
+        refusal(block_on(
+            fakes.backend.launch_preflight(&account, Some(&game_id))
+        )),
+        unread
+    );
+    assert_eq!(refusal(block_on(fakes.backend.start_launch(start))), unread);
+    assert!(
+        fakes.fake.log.snapshot().is_empty(),
+        "a refusal touches nothing"
+    );
+
+    fakes.fake.processes.fail_listings(false);
+    let preflight = block_on(fakes.backend.launch_preflight(&account, Some(&game_id))).unwrap();
+    assert_eq!(
+        preflight.close_message,
+        Some(format!(
+            "Steam is running {}. Switching closes Steam and the game; unsaved progress in the game is lost.",
+            game.name
+        ))
+    );
+    fakes.backend.shut_down();
+}
+
+#[test]
 fn a_first_sign_in_as_another_account_steam_knows_is_not_taken_for_the_account() {
     let other = recorded_login_users()
         .iter()
@@ -696,7 +742,7 @@ fn a_switch_the_last_run_did_not_finish_is_offered_and_put_back() {
 
     // What a crash during the sign-in leaves: the journal of the fixtures, naming this run's account and snapshot.
     let mut journal: Value = serde_json::from_str(
-        &fs::read_to_string(oracle("fixtures/journal/switch-signing-in.json")).unwrap(),
+        &fs::read_to_string(testdata("fixtures/journal/switch-signing-in.json")).unwrap(),
     )
     .unwrap();
     journal["accountId"] = account.into();
@@ -990,7 +1036,7 @@ fn no_switch_starts_while_an_interrupted_one_waits_for_its_recovery() {
     let job = fakes.finished();
     assert!(job.state == JobState::Done, "{:?}", job.error);
     let mut journal: Value = serde_json::from_str(
-        &fs::read_to_string(oracle("fixtures/journal/switch-signing-in.json")).unwrap(),
+        &fs::read_to_string(testdata("fixtures/journal/switch-signing-in.json")).unwrap(),
     )
     .unwrap();
     journal["accountId"] = account.clone().into();
@@ -1037,7 +1083,7 @@ fn a_launch_that_switches_nothing_still_starts_while_a_recovery_waits() {
     let account = fakes.account("user_1");
     let journal_file = fakes.scratch.join("data").join("switch.json");
     let mut journal: Value = serde_json::from_str(
-        &fs::read_to_string(oracle("fixtures/journal/switch-signing-in.json")).unwrap(),
+        &fs::read_to_string(testdata("fixtures/journal/switch-signing-in.json")).unwrap(),
     )
     .unwrap();
     journal["accountId"] = account.clone().into();

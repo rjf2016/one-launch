@@ -5,7 +5,7 @@ use std::time::Duration;
 use ol_model::{
     ArtworkSource, Ciphertext, LauncherId, LibrarySort, SecretKey, SettingKey, Sidebar,
 };
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OpenFlags};
 use time::macros::datetime;
@@ -32,7 +32,7 @@ fn master(conn: &Connection) -> Master {
 }
 
 fn recorded(file: &str) -> (u32, Master) {
-    let text = fs::read_to_string(oracle(&format!("takeover/migrations/{file}"))).unwrap();
+    let text = fs::read_to_string(testdata(&format!("takeover/migrations/{file}"))).unwrap();
     let dump: serde_json::Value = serde_json::from_str(&text).unwrap();
     let text = |row: &serde_json::Value, field: &str| row[field].as_str().unwrap().to_owned();
     let master = dump["master"]
@@ -74,12 +74,12 @@ fn rows(conn: &Connection, sql: &str) -> Vec<Vec<Value>> {
 
 fn copy_of(scratch: &Scratch, fixture: &str) -> PathBuf {
     let file = database_path(scratch.path());
-    fs::copy(oracle(fixture), &file).unwrap();
+    fs::copy(testdata(fixture), &file).unwrap();
     file
 }
 
 #[test]
-fn a_timestamp_reads_as_the_electron_app_writes_it() {
+fn a_timestamp_reads_as_earlier_versions_wrote_it() {
     assert_eq!(
         iso_timestamp(datetime!(2026-01-02 03:04:05.678_9 UTC)),
         "2026-01-02T03:04:05.678Z"
@@ -91,11 +91,11 @@ fn a_timestamp_reads_as_the_electron_app_writes_it() {
 }
 
 fn data_folder() -> Scratch {
-    Scratch::with_copy_of("store", &oracle("fixtures/data-folder"))
+    Scratch::with_copy_of("store", &testdata("fixtures/data-folder"))
 }
 
 #[test]
-fn each_step_leaves_the_schema_the_electron_app_leaves() {
+fn each_step_leaves_the_recorded_schema() {
     for step in 1..=MIGRATIONS.len() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
@@ -192,7 +192,7 @@ fn the_oldest_database_ends_at_the_schema_of_a_new_one_with_its_rows() {
             ],
         }
     );
-    let new = read_only(&oracle("fixtures/db/onelaunch-empty-v5.db"));
+    let new = read_only(&testdata("fixtures/db/onelaunch-empty-v5.db"));
     assert_eq!(master(&store.conn), master(&new));
     assert_eq!(master(&store.conn), recorded("v1-oldest-migrated.json").1);
     assert_eq!(version(&store.conn), version(&new));
@@ -646,7 +646,7 @@ fn a_setting_and_a_secret_written_here_read_back_after_a_restart() {
 }
 
 #[test]
-fn the_library_sort_is_a_row_the_electron_app_does_not_count_among_its_settings() {
+fn the_library_sort_is_a_row_outside_the_nineteen_settings() {
     let scratch = data_folder();
     let file = database_path(scratch.path());
     {
@@ -798,7 +798,7 @@ fn a_folder_with_an_odd_name_opens_both_ways() {
         let folder = scratch.join(&name);
         fs::create_dir(&folder).unwrap();
         let file = database_path(&folder);
-        fs::copy(oracle("fixtures/data-folder/onelaunch.db"), &file).unwrap();
+        fs::copy(testdata("fixtures/data-folder/onelaunch.db"), &file).unwrap();
         let before = snapshot(&folder);
         {
             let opened = Store::open_read_only(&file).unwrap();
@@ -814,7 +814,7 @@ fn a_folder_with_an_odd_name_opens_both_ways() {
 
     let verbatim = PathBuf::from(format!(r"\\?\{}", scratch.path().display()));
     let file = database_path(&verbatim);
-    fs::copy(oracle("fixtures/data-folder/onelaunch.db"), &file).unwrap();
+    fs::copy(testdata("fixtures/data-folder/onelaunch.db"), &file).unwrap();
     let opened = Store::open_read_only(&file).unwrap();
     assert_eq!(opened.store.accounts().unwrap().len(), 9);
     let slashes = scratch.path().to_str().unwrap().replace('\\', "/");
@@ -1068,7 +1068,7 @@ fn text(value: &str) -> Value {
 }
 
 #[test]
-fn an_edit_writes_the_columns_the_electron_app_writes_and_leaves_every_other_byte() {
+fn an_edit_writes_only_its_columns_and_leaves_every_other_byte() {
     let scratch = data_folder();
     let (store, _) = Store::open(&database_path(scratch.path())).unwrap();
     let persona_one = id_of(&store, LauncherId::Steam, "user_1");

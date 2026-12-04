@@ -952,7 +952,7 @@ impl RiotSim {
 
 #[cfg(test)]
 mod tests {
-    use ol_testkit::oracle;
+    use ol_testkit::testdata;
     use ol_testkit::vectors::sha256_hex;
     use serde_json::Value;
 
@@ -1064,7 +1064,7 @@ mod tests {
     }
 
     fn recorded(relative: &str) -> Value {
-        serde_json::from_str(&fs::read_to_string(oracle(relative)).unwrap()).unwrap()
+        serde_json::from_str(&fs::read_to_string(testdata(relative)).unwrap()).unwrap()
     }
 
     // The recorded run wrote the file the scenario saves for Riot Alt over the client's own, and its digest is in the recording: the file made here is that file, byte for byte.

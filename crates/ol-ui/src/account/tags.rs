@@ -152,7 +152,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tag_is_trimmed_cut_and_kept_once_as_the_electron_app_keeps_it() {
+    fn a_tag_is_trimmed_cut_and_kept_once() {
         assert_eq!(
             normalize(owned(&[" main ", "MAIN", "", "  ", "alt", &"x".repeat(50)])),
             owned(&["main", "alt", &"x".repeat(40)])

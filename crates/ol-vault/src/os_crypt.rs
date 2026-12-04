@@ -48,7 +48,7 @@ pub enum Recovered {
     Replaced(OsCryptVault),
 }
 
-// The vault of the Electron app: Chromium's os_crypt. One AES-256 key, wrapped by DPAPI in chromium\Local State, seals every value as "v10", a nonce, the ciphertext and the tag.
+// Chromium's os_crypt format, which installs taken over already hold, so it must stay exact: one AES-256 key, wrapped by DPAPI in chromium\Local State, seals every value as "v10", a nonce, the ciphertext and the tag.
 pub struct OsCryptVault {
     // Boxed so a move of the vault copies no key schedule; the boxed cipher wipes itself when dropped, but the stack copy `with_key` built before boxing it is not wiped.
     cipher: Box<Aes256Gcm>,
@@ -170,7 +170,7 @@ mod tests {
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
     use ol_platform_api::ProtectError;
-    use ol_testkit::{Scratch, oracle, snapshot};
+    use ol_testkit::{Scratch, snapshot, testdata};
     use serde_json::Value;
 
     use super::*;
@@ -235,7 +235,7 @@ mod tests {
     }
 
     fn vectors() -> Value {
-        let text = fs::read_to_string(oracle("takeover/vault/portable-v10.json")).unwrap();
+        let text = fs::read_to_string(testdata("takeover/vault/portable-v10.json")).unwrap();
         serde_json::from_str(&text).unwrap()
     }
 

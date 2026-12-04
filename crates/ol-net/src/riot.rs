@@ -66,7 +66,7 @@ fn config(limit: Duration) -> Config {
         .tls_config(
             TlsConfig::builder()
                 .provider(TlsProvider::Rustls)
-                // The client's server presents a certificate of its own, as the Electron app accepts it; this agent reaches nothing but 127.0.0.1.
+                // The client's server presents a certificate of its own, accepted because this agent reaches nothing but 127.0.0.1.
                 .disable_verification(true)
                 .build(),
         )

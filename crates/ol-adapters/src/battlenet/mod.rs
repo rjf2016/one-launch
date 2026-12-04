@@ -734,9 +734,7 @@ impl<'a> BattlenetAdapter<'a> {
         if self.detect_install()?.is_none() {
             return Ok(None);
         }
-        let Ok(processes) = self.platform.processes.list_processes() else {
-            return Ok(None);
-        };
+        let processes = self.platform.processes.list_processes()?;
         if processes.is_empty() {
             return Ok(None);
         }

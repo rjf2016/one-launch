@@ -1,11 +1,11 @@
 use anyhow::{Result, bail};
 
 use crate::workspace::{self, Workspace};
-use crate::{USAGE, lints, oracle, secrets, tools};
+use crate::{USAGE, lints, secrets, tools};
 
 type Step = (&'static str, fn(&Workspace) -> Result<()>);
 
-const TIER_0: [Step; 8] = [
+const TIER_0: [Step; 7] = [
     ("fmt", fmt),
     ("manifests", |workspace| {
         report(lints::manifests::check(workspace)?)
@@ -21,9 +21,6 @@ const TIER_0: [Step; 8] = [
         report(lints::certificates::check(workspace)?)
     }),
     ("secrets", |_| report(secrets::check(&workspace::files()?)?)),
-    ("oracle manifest", |_| {
-        report(oracle::check(&workspace::files()?)?)
-    }),
     ("deny", deny),
 ];
 

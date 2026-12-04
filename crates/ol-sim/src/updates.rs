@@ -263,7 +263,7 @@ mod tests {
         BodyEnd, InstallerName, ReleaseTag, UpdateHttp, UpdateRequest,
     };
     use ol_platform_fake::FakeClock;
-    use ol_testkit::oracle;
+    use ol_testkit::testdata;
     use serde_json::Value;
     use time::macros::datetime;
 
@@ -347,7 +347,7 @@ mod tests {
     }
 
     fn fixture(name: &str) -> String {
-        fs::read_to_string(oracle(&format!("fixtures/updates/{name}"))).unwrap()
+        fs::read_to_string(testdata(&format!("fixtures/updates/{name}"))).unwrap()
     }
 
     // Each value but the release date becomes `_`, its quotes kept.

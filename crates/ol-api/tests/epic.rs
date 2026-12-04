@@ -17,7 +17,7 @@ use ol_api::{ApiError, Backend, StartLaunch};
 use ol_model::{JobState, JobStepStatus, LaunchJob, LauncherId, SwitchPlan};
 use ol_sim::FakeLaunchers;
 use ol_testkit::vectors::sha256_hex;
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::FakeVault;
 use serde_json::{Value, json};
 use time::macros::datetime;
@@ -90,7 +90,7 @@ impl Fakes {
 }
 
 fn scenario() -> Value {
-    let file = oracle(SCENARIO).join("scenario.json");
+    let file = testdata(SCENARIO).join("scenario.json");
     serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
 }
 
@@ -121,7 +121,7 @@ fn fixture_value(section: &str, key: &str) -> String {
 }
 
 fn fixture_settings() -> Vec<u8> {
-    fs::read(oracle("fixtures/launchers/epic/GameUserSettings.ini")).unwrap()
+    fs::read(testdata("fixtures/launchers/epic/GameUserSettings.ini")).unwrap()
 }
 
 // The scenario all-four laid down in a scratch folder, with its accounts and saved sign-ins seeded and its launchers scanned.
@@ -129,8 +129,8 @@ fn fakes(knobs: Option<&Value>) -> Fakes {
     let scratch = Scratch::new("api-epic");
     let launchers_dir = scratch.join("launchers");
     ol_sim::lay_down(
-        &oracle(SCENARIO),
-        &oracle("fixtures/launchers"),
+        &testdata(SCENARIO),
+        &testdata("fixtures/launchers"),
         &launchers_dir,
     )
     .unwrap();
@@ -274,7 +274,7 @@ fn sealed_by_the_stand_in(text: &str) -> Vec<u8> {
 fn a_scan_finds_epics_game_and_the_launcher_says_who_signed_in_here() {
     let fakes = fakes(None);
     let recorded: Value =
-        serde_json::from_str(&fs::read_to_string(oracle("l2/expected/play-epic.json")).unwrap())
+        serde_json::from_str(&fs::read_to_string(testdata("l2/expected/play-epic.json")).unwrap())
             .unwrap();
     let recorded = recorded["final"]["db"]["tables"]["games"]
         .as_array()
@@ -590,6 +590,50 @@ fn a_running_launcher_is_closed_by_its_window_once_the_user_has_said_yes() {
             .unwrap()
             .session
             .is_some()
+    );
+    fakes.backend.shut_down();
+}
+
+#[test]
+fn a_process_list_that_cannot_be_read_stops_a_switch_that_would_close_the_launcher_and_touches_nothing()
+ {
+    let knobs = json!({ "knobs": { "epic": { "runningAs": account_id_of(MAIN) } } });
+    let fakes = fakes(Some(&knobs));
+    let (alt, game) = (fakes.account(ALT), fakes.game());
+    let folder = game.install_path.clone().expect("the scan found the game");
+    fakes
+        .fake
+        .processes
+        .add_to_table("Game.exe", &format!("{folder}\\Game.exe"));
+    let before = fs::read(fakes.settings_file()).unwrap();
+
+    fakes.fake.processes.fail_listings(true);
+    let refused = block_on(fakes.backend.launch_preflight(&alt.id, Some(&game.id)))
+        .err()
+        .expect("a refusal");
+    assert_eq!(
+        (refused.code, refused.message.as_str()),
+        (
+            "ADAPTER_FAILED",
+            "Epic Games: The process list could not be read (access denied)"
+        )
+    );
+    let unconfirmed = fakes.play_with(ALT, false).err().expect("a refusal");
+    assert_eq!(
+        (unconfirmed.code, unconfirmed.message),
+        (refused.code, refused.message)
+    );
+    assert!(asked_of_the_machine(&fakes).is_empty());
+    assert!(fs::read(fakes.settings_file()).unwrap() == before);
+
+    fakes.fake.processes.fail_listings(false);
+    let preflight = block_on(fakes.backend.launch_preflight(&alt.id, Some(&game.id))).unwrap();
+    assert_eq!(
+        preflight.close_message,
+        Some(format!(
+            "Epic Games Launcher is running {}. Switching closes the launcher and the game; unsaved progress in the game is lost.",
+            game.name
+        ))
     );
     fakes.backend.shut_down();
 }

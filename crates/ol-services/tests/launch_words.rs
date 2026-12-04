@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// How a job that ended well is worded: "Launched" only where the launcher was seen starting the game, and "Sent" where the game was only handed to it. This differs from the Electron app on purpose; oracle/l1 holds its words.
+// How a job that ended well is worded: "Launched" only where the launcher was seen starting the game, and "Sent" where the game was only handed to it.
 
 use ol_model::{JobAccount, JobGame, JobState, LaunchJob, LauncherId};
 use ol_services::phases::{PhaseId, banner_text, done_pill, handed_over, sent_note, waits_for_you};

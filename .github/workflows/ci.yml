@@ -34,7 +34,7 @@ jobs:
         with:
           tool: cargo-deny@${{ steps.tools.outputs.cargo-deny }}
           fallback: none
-      - name: Format, lints, secrets, oracle hashes, deny
+      - name: Format, lints, secrets, deny
         run: cargo run --locked --package xtask -- check --tier 0
 
   tier1:

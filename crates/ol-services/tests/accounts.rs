@@ -3,7 +3,7 @@
 use ol_model::{Account, Ciphertext, LauncherId};
 use ol_services::accounts::{self, AccountError, AccountPatch, NewAccount};
 use ol_store::{Store, database_path};
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use ol_vault::{FakeVault, Secret, Vault, VaultError};
 
 const NOW: &str = "2026-11-21T10:00:00.000Z";
@@ -36,7 +36,7 @@ impl Fixture {
 }
 
 fn fixture() -> Fixture {
-    let scratch = Scratch::with_copy_of("accounts", &oracle("fixtures/data-folder"));
+    let scratch = Scratch::with_copy_of("accounts", &testdata("fixtures/data-folder"));
     let (store, _) = Store::open(&database_path(scratch.path())).unwrap();
     Fixture {
         _scratch: scratch,

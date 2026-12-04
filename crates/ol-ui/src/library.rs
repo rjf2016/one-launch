@@ -31,7 +31,6 @@ use crate::widgets::{
     tip,
 };
 
-// The owner's pick of 2026-11-21, from a prototype of the page: the padding at its sides, the least width of a card and the room between two.
 const PAGE_PADDING: f32 = 24.;
 const CARD_MIN: f32 = 163.;
 const CARD_GAP: f32 = 6.;
@@ -276,7 +275,7 @@ struct Grid {
 }
 
 impl Grid {
-    // Not quite as the Electron app, on the owner's word: there the least width of a card changed at a window 1536 px wide and the scrollbar took its room only while the page scrolled, so a drag of the window's edge took columns away and gave them back. Here the width of the pane alone decides the columns, and the cards share out the row.
+    // The width of the pane alone decides the columns, so a drag of the window's edge never takes columns away and gives them back.
     fn for_pane(pane: Pixels) -> Self {
         let room = row_room(pane).max(CARD_MIN);
         let columns = (((room + CARD_GAP) / (CARD_MIN + CARD_GAP)) as usize).max(1);
@@ -854,7 +853,7 @@ impl LibraryView {
         self.search.is_focused(window, cx)
     }
 
-    // As the Electron app's page, which is made afresh each time it is shown: no search, no filter, the top of the grid and of the Recent strip, the sort kept, and the games read again.
+    // The page as if made afresh each time it is shown: no search, no filter, the top of the grid and of the Recent strip, the sort kept, and the games read again.
     pub fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.on_screen = true;
         self.flash = None;
@@ -1008,7 +1007,7 @@ impl LibraryView {
                 {
                     self.sort = sort;
                     let backend = self.backend.clone();
-                    // A choice that could not be stored still holds for this run, as in the Electron app.
+                    // A choice that could not be stored still holds for this run.
                     cx.spawn(async move |_, _| {
                         let _ = backend.set_library_sort(sort).await;
                     })
@@ -2003,7 +2002,6 @@ impl LibraryView {
                         released.update(cx, |this, cx| this.let_go(cx)).ok();
                     }
                 });
-                // Any wheel closes the card's menu, as any scroll closes the Electron app's.
                 let wheeled = this.clone();
                 window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
@@ -2044,7 +2042,7 @@ impl Card {
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
-        // A resize of the window closes the card's menu, as in the Electron app.
+        // A resize of the window closes the card's menu.
         if self
             .card_menu
             .as_ref()

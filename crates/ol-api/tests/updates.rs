@@ -27,7 +27,7 @@ use ol_services::updates::manifest::{RefusalReason, ReleaseKey, verify_manifest}
 use ol_services::updates::service::running_version;
 use ol_sim::SeedAccount;
 use ol_sim::updates::{FakeFeed, INSTALLER, INSTALLER_NAME, UpdateStory};
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use ol_vault::FakeVault;
 use time::macros::datetime;
 
@@ -670,8 +670,8 @@ fn with_a_held_switch(name: &str) -> (Rig, HeldSwitch) {
     let rig = Rig::starting(name, story(UpdateStory::Ready), move |data_dir, logger| {
         let launchers_dir = data_dir.parent().unwrap().join("launchers");
         ol_sim::lay_down(
-            &oracle("fixtures/dev-only/fake-launchers/all-four"),
-            &oracle("fixtures/launchers"),
+            &testdata("fixtures/dev-only/fake-launchers/all-four"),
+            &testdata("fixtures/launchers"),
             &launchers_dir,
         )
         .unwrap();

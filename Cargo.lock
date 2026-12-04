@@ -4046,34 +4046,17 @@ dependencies = [
  "gpui-pre-platform",
  "image",
  "ol-api",
- "ol-automation",
  "ol-model",
  "ol-net",
  "ol-platform-api",
  "ol-platform-fake",
  "ol-platform-win",
- "ol-replay",
  "ol-runtime",
  "ol-sim",
  "ol-testkit",
  "ol-ui",
  "ol-ui-kit",
  "winresource",
-]
-
-[[package]]
-name = "ol-automation"
-version = "0.0.0"
-dependencies = [
- "gpui-pre",
- "ol-api",
- "ol-model",
- "ol-platform-fake",
- "ol-testkit",
- "ol-ui-kit",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -4264,15 +4247,10 @@ name = "ol-testkit"
 version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
- "ol-testkit-macros",
  "serde",
  "serde_json",
  "sha2 0.11.1",
 ]
-
-[[package]]
-name = "ol-testkit-macros"
-version = "0.0.0"
 
 [[package]]
 name = "ol-ui"
@@ -5263,111 +5241,6 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
-
-[[package]]
-name = "s01"
-version = "0.0.0"
-dependencies = [
- "gpui-pre",
- "gpui-pre-platform",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "s02"
-version = "0.0.0"
-dependencies = [
- "gpui-pre",
- "gpui-pre-platform",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "s03"
-version = "0.0.0"
-dependencies = [
- "gpui-pre",
- "gpui-pre-platform",
- "image",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "s04"
-version = "0.0.0"
-dependencies = [
- "gpui-kit",
- "gpui-pre",
- "gpui-pre-platform",
-]
-
-[[package]]
-name = "s05"
-version = "0.0.0"
-dependencies = [
- "gpui-pre",
- "gpui-pre-platform",
- "serde",
- "serde_json",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "s06"
-version = "0.0.0"
-dependencies = [
- "aes-gcm",
- "base64 0.23.1",
- "rusqlite",
- "serde_json",
- "sha2 0.11.1",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "s07"
-version = "0.0.0"
-dependencies = [
- "serde_json",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "s08"
-version = "0.0.0"
-dependencies = [
- "gpui-pre",
- "gpui-pre-platform",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "s09"
-version = "0.0.0"
-dependencies = [
- "s05",
-]
-
-[[package]]
-name = "s10"
-version = "0.0.0"
-
-[[package]]
-name = "s11"
-version = "0.0.0"
-dependencies = [
- "gpui-pre",
- "gpui-pre-platform",
- "serde_json",
-]
-
-[[package]]
-name = "s12"
-version = "0.0.0"
-dependencies = [
- "gpui-pre",
- "gpui-pre-platform",
-]
 
 [[package]]
 name = "same-file"
@@ -7661,6 +7534,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "thiserror 2.0.21",
  "time",
 ]
 

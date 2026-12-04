@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// The settings table after each kind of write, on a copy of the fixture data folder: the rows the Electron app stores, and no other row changed.
+// The settings table after each kind of write, on a copy of the fixture data folder: the rows stored, and no other row changed.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -9,7 +9,7 @@ use futures_lite::future::block_on;
 use ol_api::{ApiError, Backend, SettingChange};
 use ol_model::{LauncherId, LibrarySort, LogLevel, SettingKey, Sidebar};
 use ol_store::{Store, database_path};
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 
 const VERSION: &str = "9.8.7";
 
@@ -32,9 +32,9 @@ fn rows(data_dir: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
-// The fixture with two rows of this app's own beside the Electron app's nineteen keys, which the Electron app neither reads nor returns.
+// The fixture with two rows of this app's own beside the keys earlier versions stored.
 fn fixture() -> Scratch {
-    let scratch = Scratch::with_copy_of("api-settings", &oracle("fixtures/data-folder"));
+    let scratch = Scratch::with_copy_of("api-settings", &testdata("fixtures/data-folder"));
     let (store, _) = Store::open(&database_path(scratch.path())).unwrap();
     store.set_library_sort(LibrarySort::Name).unwrap();
     store.set_sidebar(Sidebar::Open).unwrap();
@@ -52,7 +52,7 @@ fn refusal<T>(answer: Result<T, ApiError>) -> (&'static str, String) {
 }
 
 #[test]
-fn each_write_stores_the_row_the_electron_app_stores_and_changes_no_other() {
+fn each_write_stores_its_row_as_earlier_versions_did_and_changes_no_other() {
     let scratch = fixture();
     let data_dir = scratch.path().to_path_buf();
     let before = rows(&data_dir);
@@ -117,7 +117,7 @@ fn each_write_stores_the_row_the_electron_app_stores_and_changes_no_other() {
 }
 
 #[test]
-fn each_rule_refuses_in_the_electron_apps_words_and_nothing_is_stored() {
+fn each_rule_refuses_in_its_own_words_and_nothing_is_stored() {
     let scratch = fixture();
     let data_dir = scratch.path().to_path_buf();
     let before = rows(&data_dir);
@@ -216,7 +216,6 @@ fn a_fresh_folder_reads_every_default() {
 }
 
 #[test]
-// As the Electron app's seedableSettingKey: a key only the app sets is passed over, any other is stored as it is given.
 fn the_fake_launchers_seed_is_stored_as_it_is_given_but_for_the_keys_only_the_app_sets() {
     let scratch = fixture();
     let data_dir = scratch.path().to_path_buf();

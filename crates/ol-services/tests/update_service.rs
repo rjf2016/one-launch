@@ -162,7 +162,7 @@ enum Answer {
 
 type CheckAnswer = Box<dyn FnMut() -> Result<Checked, UpdateFailure>>;
 
-// The Electron tests' fake engine and fake timers: a check is answered at the next settle by `answer`, a download waits for the test, a cancel answers its download at once as cancelled, and the one timer fires when `advance` passes it.
+// A fake engine and fake timers: a check is answered at the next settle by `answer`, a download waits for the test, a cancel answers its download at once as cancelled, and the one timer fires when `advance` passes it.
 struct Rig {
     updates: Updates,
     clock: Arc<FakeClock>,

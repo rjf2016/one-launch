@@ -12,7 +12,7 @@ fn an_account_read_from_the_database_is_masked_from_then_on() {
     let conn = rusqlite::Connection::open(&path).unwrap();
     let scenario: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
-            ol_testkit::oracle("fixtures/dev-only/fake-launchers/all-four").join("scenario.json"),
+            ol_testkit::testdata("fixtures/dev-only/fake-launchers/all-four").join("scenario.json"),
         )
         .unwrap(),
     )

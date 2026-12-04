@@ -1,5 +1,5 @@
 {
-  "note": "What cargo xtask installer downloads, on a GitHub-hosted runner only. Each download is checked against its digest before anything is unpacked. The two NSIS bundles are the ones electron-builder 26.15.3 pins (node_modules/app-builder-lib/out/toolsets/windows.js:154-161, as SRI in oracle/takeover/nsis/plugins.json); the npm package is pinned by the integrity the Electron repo's package-lock.json gives it at the oracle's pin.",
+  "note": "What cargo xtask installer downloads, on a GitHub-hosted runner only. Each download is checked against its digest before anything is unpacked. The two NSIS bundles are the ones electron-builder 26.15.3 pins (node_modules/app-builder-lib/out/toolsets/windows.js:154-161, as SRI in installer/upstream/plugins.json); the npm package is pinned by the integrity the npm registry publishes for app-builder-lib 26.15.3.",
   "tools": [
     {
       "name": "nsis-3.0.4.1",
@@ -24,7 +24,7 @@
       "digest": "sha512-2VnyWkqsP5v5XbBhL3tD5Syx8iNPBYsoU7kY4S2fz7wg8Rj/nztWKCUzGKaFRTv0Xwf3/H058CR1Kvtd/3lRow==",
       "unpack": "tar",
       "member": "package/templates/nsis/include/StdUtils.nsh",
-      "take": "include/StdUtils.nsh alone, checked against oracle/takeover/nsis/templates-held-back.json"
+      "take": "include/StdUtils.nsh alone, checked against installer/upstream/templates-held-back.json"
     }
   ]
 }

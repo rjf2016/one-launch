@@ -1,4 +1,4 @@
-// JSON as JavaScript reads and writes it: JSON.parse and JSON.stringify, down to the order of an object's keys, the spelling of a number and half a surrogate pair in a string. Battle.net.config is rewritten only when a read and a write give its text back, so both have to agree with the Electron app's to the character.
+// JSON.parse and JSON.stringify to the character: Battle.net.config is rewritten only when a read and a write give its text back.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;

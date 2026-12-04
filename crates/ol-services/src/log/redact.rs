@@ -85,7 +85,7 @@ fn replaced_by<'a>(
     }
 }
 
-// The Electron app masks the names first, so a name inside an email or a token splits it and lets the rest through; here the patterns see the text as it came.
+// Names are masked last: masked first, a name inside an email or a token would split it and let the rest through.
 pub fn redact_string(names: &AccountNames, text: &str) -> String {
     let rules = &*RULES;
     let text = Cow::Borrowed(text);
@@ -190,7 +190,7 @@ fn stringify(out: &mut String, value: &Value) {
     }
 }
 
-// U+FFFD where the cut splits a surrogate pair is what the Electron app's UTF-8 file holds there.
+// U+FFFD where the cut splits a surrogate pair, as a JavaScript string cut there and written as UTF-8 holds.
 fn clip(text: &str) -> Cow<'_, str> {
     let total = utf16_len(text);
     if total <= MAX_TEXT_LENGTH {

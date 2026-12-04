@@ -1079,8 +1079,9 @@ mod tests {
     // The one recorded run with an update: the client refuses with "Product is not up to date" while its patch state is DependencyUpdate, and is ready about 8 s later.
     #[test]
     fn in_the_recorded_run_the_page_is_shown_only_once_the_client_is_ready() {
-        let file =
-            ol_testkit::oracle("fixtures/launchers/riot/2026-10-07T17-26-29_10005_Riot Client.log");
+        let file = ol_testkit::testdata(
+            "fixtures/launchers/riot/2026-10-07T17-26-29_10005_Riot Client.log",
+        );
         let text = String::from_utf8(std::fs::read(file).unwrap()).unwrap();
         let ready = text
             .find("Middleware transition (PatchStatus) -> (AgeRestriction)")

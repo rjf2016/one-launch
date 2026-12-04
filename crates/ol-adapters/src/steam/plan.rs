@@ -1,5 +1,3 @@
-// The plan of a Steam switch: everything the real switch would read, and every change it would make, in the Electron app's own words. Nothing here changes anything.
-
 use ol_formats::js;
 use ol_formats::steam::loginusers::{
     SteamLoginUser, UNWRITABLE_LAYOUT, find_login_user, marks_only, parse_login_users,

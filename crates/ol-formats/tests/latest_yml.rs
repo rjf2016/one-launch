@@ -9,7 +9,7 @@ const SIGNATURE: &str =
 const INSTALLER: &str = "OneLaunch-1.0.0-beta.4-setup.exe";
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(ol_testkit::oracle(&format!("fixtures/updates/{name}"))).expect("the fixture")
+    std::fs::read(ol_testkit::testdata(&format!("fixtures/updates/{name}"))).expect("the fixture")
 }
 
 fn text(value: &str) -> Yaml {

@@ -22,7 +22,7 @@ const PAGE_STEP: f32 = 0.875;
 
 const PICTURES: &[(&str, &[u8])] = &[(
     "beta-3.png",
-    include_bytes!("../../../oracle/assets/whats-new/beta-3.png"),
+    include_bytes!("../../../assets/whats-new/beta-3.png"),
 )];
 
 pub struct WhatsNewDone;
@@ -337,7 +337,7 @@ impl WhatsNewCard {
             .justify_center()
             .p(px(24.))
             .bg(alpha(theme::BG, 0.9))
-            // The card is all there is while it is up, as in the Electron app.
+            // The card is all there is while it is up.
             .on_scroll(move |event: &ScrollEvent, window: &mut Window, _| {
                 if wheeled.handle().bounds().contains(&event.position) {
                     return;

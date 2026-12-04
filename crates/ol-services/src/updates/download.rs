@@ -142,7 +142,7 @@ fn is_plain_file_of(path: &Path, size: u64) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == size)
 }
 
-// A file this or the Electron updater left; a folder or a link is not this app's to remove, and a file that will not go is left.
+// A file this app or an earlier version's updater left; a folder or a link is not this app's to remove, and a file that will not go is left.
 fn clear(pending: &Path) {
     let Ok(entries) = fs::read_dir(pending) else {
         return;
@@ -184,7 +184,7 @@ impl Write for Hashing {
     }
 }
 
-// electron-updater's pacing: a percent at most once a second, counted from the start and then from the last one told, and none for the last byte.
+// A percent at most once a second, counted from the start and then from the last one told, and none for the last byte.
 struct Pace<'a> {
     clock: &'a dyn Clock,
     next: OffsetDateTime,

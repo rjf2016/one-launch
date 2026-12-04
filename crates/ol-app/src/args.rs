@@ -6,7 +6,7 @@ use crate::boxes::Boxes;
 
 const MOST: usize = 20_000;
 pub const RELAUNCHED: &str = "--relaunched";
-// The installer starts the copy it put in place with this; the Electron app reads nothing from it.
+// The installer starts the copy it put in place with this; nothing reads a value from it.
 pub const UPDATED: &str = "--updated";
 const NO_DATA_FOLDER: &str =
     "Windows did not name the roaming AppData folder, so One Launch cannot find its data folder.";
@@ -64,7 +64,7 @@ pub struct Refused {
     pub shown: Option<Boxes>,
 }
 
-// A development build takes only what it knows and a data folder it is given. An installed build reads --data-dir= as the Electron app does, else runs on the real data folder, and ignores what it does not know, the capture and the probe among it: a windowed exe that refused an argument would just not start.
+// A development build takes only what it knows and a data folder it is given. An installed build reads --data-dir=, else runs on the real data folder, and ignores what it does not know, the capture and the probe among it: a windowed exe that refused an argument would just not start.
 pub fn for_build(
     installed: bool,
     arguments: &[String],

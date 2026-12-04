@@ -85,7 +85,7 @@ pub enum WindowAfterPlay {
     LeaveAlone,
 }
 
-// What the window does once a job ends. A window already in the tray is left alone, as in the Electron app; a minimised one is shown and still hides.
+// What the window does once a job ends. A window already in the tray is left alone; a minimised one is shown and still hides.
 pub const fn window_after_play(after: AfterPlay, for_game: bool, shown: bool) -> WindowAfterPlay {
     if !shown || !for_game || !after.done || !after.hide_to_tray {
         WindowAfterPlay::LeaveAlone
@@ -180,7 +180,7 @@ pub fn fit(bounds: Rect, area: &Rect) -> Rect {
     }
 }
 
-// The Electron app's own key order.
+// The key order earlier versions stored.
 pub fn bounds_setting(x: i32, y: i32, width: i32, height: i32, maximized: bool) -> String {
     format!(r#"{{"x":{x},"y":{y},"width":{width},"height":{height},"maximized":{maximized}}}"#)
 }

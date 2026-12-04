@@ -1,4 +1,4 @@
-// The plan of a Riot switch: everything the real switch would read, and every change it would make, in the Electron app's own words. Nothing here changes anything, and nothing is decrypted: a sign-in is shown as the start of its fingerprint and the end of its account id.
+// Read-only, and nothing is decrypted: a sign-in shows only as its fingerprint's start and its account id's end.
 
 use ol_formats::riot::client_log::last_sign_in;
 use ol_formats::riot::products::{image_key, launch_args, parse_product_id};

@@ -547,7 +547,7 @@ impl<S: System> ProcessRunner for Port<S> {
             .filter(|target| still.contains(target))
             .collect();
         let ended = self.system.end(&targets);
-        // Only the image's own processes count, as in the Electron app: the caller waits to see the image gone, and a helper or a game it started that will not end is not what stands in a switch's way.
+        // Only the image's own processes count: the caller waits to see the image gone, and a helper or a game it started that will not end is not what stands in a switch's way.
         let left = targets
             .iter()
             .zip(&ended)

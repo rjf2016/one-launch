@@ -134,7 +134,7 @@ fn the_first_icon_group_is_the_apps_icon() {
     let group = groups[0].1;
     let ico = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../oracle/assets/icons/app.ico"
+        "/../../assets/icons/app.ico"
     ))
     .unwrap();
     let images = usize::from(u16_at(&ico, 4));
@@ -151,7 +151,7 @@ fn the_first_icon_group_is_the_apps_icon() {
 }
 
 #[test]
-fn the_version_resource_names_the_app_as_the_electron_build_did() {
+fn the_version_resource_names_the_app_as_earlier_builds_did() {
     let exe = Exe::read();
     let versions = exe.of_type(RT_VERSION);
     assert_eq!(versions.len(), 1);
