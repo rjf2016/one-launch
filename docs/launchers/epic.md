@@ -34,7 +34,7 @@ How each file is written:
 - Every other line, the line ending, whether the file ends in a newline, the byte order mark and the order of the sections are kept byte for byte. Every other byte is left alone.
 - It goes to a new temporary file in the same folder (`<file>.onelaunch-<pid>-<n>-<time>.tmp`), which is then renamed over the original.
 - A switch never creates the settings file: a file with only the two sections loses every per-account setting, and the launcher does not sign in from it. With no settings file the switch is refused. A restore, a rollback included, puts a snapshot's copy back even where the file has gone since: that copy is the launcher's own whole file, not one with only the two sections.
-- The saved sign-in is decrypted only inside the write step (`write_session`), written once and dropped. It is never logged or shown; plans and the UI show a SHA-256 fingerprint (its first 8 hex digits) and a length.
+- The saved sign-in is decrypted in memory inside the write step (`write_session`), where it is written once and dropped, and, only to see whether the vault opens it, in the vault check before a switch (`vault_closed` in `crates/ol-services/src/launch.rs`) and in the vault's own checks (when no vault probe is stored yet, as at the first start; at a reset of the vault; in `--doctor`). A restore decrypts a snapshot's sealed copy of the settings file, which holds a sign-in too, to write it back. It stays in memory and is never logged, shown or written anywhere but the settings file; plans and the UI show a SHA-256 fingerprint (its first 8 hex digits) and a length.
 
 ### Restore
 

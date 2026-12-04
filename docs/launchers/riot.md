@@ -21,6 +21,7 @@ These are not traded for convenience.
 10. **Start the client the way its own shortcut does:** `RiotClientServices.exe` with no arguments for a plain switch, with `--launch-product` and `--launch-patchline` for a game: at the start of a switch that a launch follows, or handed to the running client. The arguments count only at the client's start.
 11. The file is a bearer credential: vault-encrypted in `launcher_sessions` and in backups (`sensitive: true`), decrypted only at the moment of the write, never logged. Plans and UI show a fingerprint.
    - In this codebase: `sensitive: true` is `BackupFile::sensitive`, set for the file in `crates/ol-services/src/switch/riot.rs`; such a copy is stored as `<relative>.enc` (`crates/ol-services/src/backup.rs`).
+   - In this codebase: besides the write (`write_session` in `crates/ol-services/src/switch/riot.rs`), the saved sign-in is decrypted in memory, only to see whether the vault opens it, in the vault check before a switch (`vault_closed` in `crates/ol-services/src/launch.rs`) and in the vault's own checks (when no vault probe is stored yet, as at the first start; at a reset of the vault; in `--doctor`); a restore decrypts a snapshot's sealed copy of the file to write it back. It stays in memory and is never logged, shown or written anywhere but `RiotGamesPrivateSettings.yaml`.
 12. No notice or opt-in copy, and no claim of Riot's approval.
 
 ## Processes, the switch and the launch
