@@ -4,6 +4,12 @@
 /assets/ @rjf2016
 /docs/installer-contract.md @rjf2016
 /docs/vault-format.md @rjf2016
+/docs/launchers/ @rjf2016
+/docs/privacy.md @rjf2016
+/docs/data-folder.md @rjf2016
+/xtask/src/secrets.rs @rjf2016
+/xtask/secrets.allow @rjf2016
+/xtask/secrets.sealed @rjf2016
 /.github/ @rjf2016
 /.claude/ @rjf2016
 /deny.toml @rjf2016
