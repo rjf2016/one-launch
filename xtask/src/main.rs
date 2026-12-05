@@ -4,7 +4,6 @@ mod check;
 mod installer;
 mod lints;
 mod notices;
-mod oracle;
 #[cfg(feature = "release")]
 mod release;
 mod secrets;

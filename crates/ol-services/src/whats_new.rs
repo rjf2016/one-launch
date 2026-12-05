@@ -148,7 +148,7 @@ fn js_space(c: char) -> bool {
     )
 }
 
-// As JavaScript's `Number()`, which the Electron app compares the parts of a version by.
+// As JavaScript's `Number()`, which the parts of a version are compared by.
 fn js_number(text: &str) -> f64 {
     let text = text.trim_matches(js_space);
     if text.is_empty() {
@@ -356,7 +356,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_release_date_reads_as_the_electron_app_writes_it_on_an_english_pc() {
+    fn a_release_date_reads_as_an_english_pc_writes_it() {
         assert_eq!(release_date("2026-10-15"), "October 15, 2026");
         assert_eq!(release_date("2026-01-01"), "January 1, 2026");
         assert_eq!(release_date("2026-13-01"), "2026-13-01");

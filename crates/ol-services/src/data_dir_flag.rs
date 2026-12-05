@@ -1,4 +1,4 @@
-// `--data-dir=<absolute folder>` as the Electron app reads it: every file of the run is kept in that folder, and a run with it is not the installed copy for updates or Start with Windows.
+// `--data-dir=<absolute folder>`: every file of the run is kept in that folder, and a run with it is not the installed copy for updates or Start with Windows.
 
 use ol_formats::{js, winpath};
 use thiserror::Error;

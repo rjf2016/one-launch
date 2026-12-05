@@ -368,7 +368,7 @@ impl AccountPage {
         self.tags_changed(window, cx);
     }
 
-    // A tag typed and not yet added counts, as the Electron app's field adds it when the pointer goes to a button.
+    // A tag typed and not yet added counts, as the field adds it once the pointer goes to a button.
     fn draft(&self, cx: &App) -> Draft {
         let pending = self.tag_field.text(cx);
         Draft {
@@ -390,7 +390,7 @@ impl AccountPage {
             .is_some_and(|password| !password.is_empty(cx))
     }
 
-    // The fields keep what the user typed, as in the Electron app; a plan made before the change is dropped, and the saved sign-in is asked again.
+    // The fields keep what the user typed; a plan made before the change is dropped, and the saved sign-in is asked again.
     fn take_account(&mut self, account: Account, cx: &mut Context<Self>) {
         let changed = self
             .account
@@ -455,7 +455,7 @@ impl AccountPage {
 
     pub fn leave_question(&self, cx: &App) -> Option<Question> {
         match self.kind {
-            // While the account is being made nothing is lost by leaving, as in the Electron app.
+            // While the account is being made nothing is lost by leaving.
             Kind::Create if self.busy => None,
             Kind::Create if self.dirty(cx) => Some(Question {
                 title: "Leave without creating this account?",

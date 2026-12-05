@@ -13,7 +13,7 @@ use ol_api::{ApiError, Backend, StartLaunch};
 use ol_model::{Account, JobState, LaunchJob, LauncherId};
 use ol_platform_api::{DataProtector, ProtectError, Zeroizing};
 use ol_store::{Store, database_path};
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::{FakeVault, OsCryptVault, Vault, local_state_path};
 use time::macros::datetime;
 
@@ -50,7 +50,7 @@ impl DataProtector for AnotherUser {
 }
 
 fn fixture() -> Scratch {
-    Scratch::with_copy_of("api-accounts", &oracle("fixtures/data-folder"))
+    Scratch::with_copy_of("api-accounts", &testdata("fixtures/data-folder"))
 }
 
 fn id_of(data_dir: &Path, launcher: LauncherId, login: &str) -> String {
@@ -299,7 +299,7 @@ fn without_a_vault_accounts_are_made_changed_and_deleted_and_no_password_is_stor
 }
 
 #[test]
-fn an_edit_and_a_delete_answer_with_the_electron_apps_refusals() {
+fn an_edit_and_a_delete_answer_with_their_refusals_in_fixed_words() {
     let scratch = fixture();
     let epic_alt = id_of(scratch.path(), LauncherId::Epic, "alt@example.com");
     let backend = Backend::start(scratch.path().to_path_buf(), VERSION);
@@ -406,8 +406,8 @@ fn what_changes_an_account_waits_for_the_switch_that_runs() {
     let scratch = Scratch::new("api-accounts");
     let launchers_dir = scratch.join("launchers");
     ol_sim::lay_down(
-        &oracle("fixtures/dev-only/fake-launchers/all-four"),
-        &oracle("fixtures/launchers"),
+        &testdata("fixtures/dev-only/fake-launchers/all-four"),
+        &testdata("fixtures/launchers"),
         &launchers_dir,
     )
     .unwrap();

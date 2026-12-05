@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Which copies may update themselves and start with Windows: the recorded truth tables of updateAvailability and loginItemAvailable, and the cases of test/update-availability.test.ts and test/login-item.test.ts that are about these rules.
+// Which copies may update themselves and start with Windows, held to the recorded truth tables of updateAvailability and loginItemAvailable.
 
 use std::cell::{Cell, RefCell};
 

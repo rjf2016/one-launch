@@ -51,7 +51,6 @@ impl ArtworkKind {
     }
 }
 
-// The artwork queue and the Library's state, as the Electron app's artwork:status answers them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ArtworkStatus {
     pub queued: usize,

@@ -682,7 +682,7 @@ fn materialize_on(
 
 #[cfg(test)]
 mod tests {
-    use ol_testkit::{Scratch, oracle};
+    use ol_testkit::{Scratch, testdata};
     use time::macros::datetime;
 
     use super::*;
@@ -692,8 +692,8 @@ mod tests {
         let scratch = Scratch::new("sim-roots");
         let (dir, data) = (scratch.join("launchers"), scratch.join("data"));
         lay_down(
-            &oracle("fixtures/dev-only/fake-launchers/all-four"),
-            &oracle("fixtures/launchers"),
+            &testdata("fixtures/dev-only/fake-launchers/all-four"),
+            &testdata("fixtures/launchers"),
             &dir,
         )
         .unwrap();
@@ -724,8 +724,8 @@ mod tests {
         let scratch = Scratch::new("sim-junction");
         let (dir, data) = (scratch.join("launchers"), scratch.join("data"));
         lay_down(
-            &oracle("fixtures/dev-only/fake-launchers/all-four"),
-            &oracle("fixtures/launchers"),
+            &testdata("fixtures/dev-only/fake-launchers/all-four"),
+            &testdata("fixtures/launchers"),
             &dir,
         )
         .unwrap();
@@ -758,8 +758,8 @@ mod tests {
         let scratch = Scratch::new("sim-issued");
         let (dir, data) = (scratch.join("launchers"), scratch.join("data"));
         lay_down(
-            &oracle("fixtures/dev-only/fake-launchers/all-four"),
-            &oracle("fixtures/launchers"),
+            &testdata("fixtures/dev-only/fake-launchers/all-four"),
+            &testdata("fixtures/launchers"),
             &dir,
         )
         .unwrap();
@@ -798,8 +798,8 @@ mod tests {
         let scratch = Scratch::new(name);
         let dir = scratch.join("launchers");
         lay_down(
-            &oracle("fixtures/dev-only/fake-launchers/all-four"),
-            &oracle("fixtures/launchers"),
+            &testdata("fixtures/dev-only/fake-launchers/all-four"),
+            &testdata("fixtures/launchers"),
             &dir,
         )
         .unwrap();

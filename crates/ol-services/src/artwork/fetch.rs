@@ -1,4 +1,4 @@
-// The part of an artwork lookup that asks the internet, in the Electron app's order: Steam's own id for the game or Steam's two searches, Steam's image servers for each kind that is missing, then, when they have no cover, Steam's store API once for the hashed name of a newer game's cover, and SteamGridDB for what is left when a key is stored. Every game takes this one way, a Riot game too: SteamGridDB has their covers. It runs on a thread of its own, holds what it downloads in memory and writes nothing: only a game's name and its Steam or SteamGridDB id ever leave, and the key in its header.
+// The part of an artwork lookup that asks the internet: Steam's own id for the game or Steam's two searches, Steam's image servers for each kind that is missing, then, when they have no cover, Steam's store API once for the hashed name of a newer game's cover, and SteamGridDB for what is left when a key is stored. Every game takes this one way, a Riot game too: SteamGridDB has their covers. It runs on a thread of its own, holds what it downloads in memory and writes nothing: only a game's name and its Steam or SteamGridDB id ever leave, and the key in its header.
 
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -494,7 +494,7 @@ fn too_large(large: TooLarge, limit: u64) -> String {
     }
 }
 
-// A lookup's answer as JSON. A redirect is an error here, as the Electron app asks its fetch to treat it.
+// A lookup's answer as JSON; a redirect counts as an error.
 fn json_of(answer: HttpResponse) -> Result<Value, String> {
     if REDIRECTS.contains(&answer.status) {
         return Err(HttpError::Failed("redirected").to_string());

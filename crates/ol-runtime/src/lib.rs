@@ -12,7 +12,7 @@ pub struct Aborted;
 // A poll of nothing would never move a clock that moves only when something sleeps.
 const LEAST_POLL: Duration = Duration::from_millis(1);
 
-// Looks every `poll` until `cond` holds (true) or `timeout` has passed (false). The order is the Electron app's: stopped, condition, deadline, sleep.
+// Looks every `poll` until `cond` holds (true) or `timeout` has passed (false), in this order: stopped, condition, deadline, sleep.
 pub fn wait_until<E: From<Aborted>>(
     clock: &dyn Clock,
     cancel: &CancelToken,

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Every case of oracle/l1 for the window's close rule, the hide after a Play and the start in the tray, run against the port.
+// Every recorded case of the window's close rule, the hide after a Play and the start in the tray.
 
 use ol_services::window::{
     AfterPlay, WindowAfterPlay, close_request_action, hide_after_play, start_hidden,
@@ -24,7 +24,7 @@ fn after_play(state: &Value) -> AfterPlay {
     }
 }
 
-// Here every Play is held to the rule the Electron app keeps for a one-click Play (plan/GAPS.md, "Since the first run on real launchers"): the recorded row that counts is the one-click row of the same six flags.
+// Every Play is held to the rule recorded for a one-click Play: the recorded row that counts is the one-click row of the same six flags.
 fn whatever_started_the_play(state: &Value) -> Value {
     let mut counted = state.clone();
     counted["instant"] = Value::Bool(true);
@@ -32,7 +32,7 @@ fn whatever_started_the_play(state: &Value) -> Value {
 }
 
 #[test]
-fn a_close_closes_hides_or_asks_as_in_the_electron_app() {
+fn a_close_closes_hides_or_asks_as_the_recorded_cases_say() {
     run("l1/core/closeRequestAction.json", &[], |case| {
         let state = &case.args[0];
         Answer::Out(
@@ -222,11 +222,11 @@ fn a_stored_place_is_used_only_while_its_title_bar_is_on_a_screen() {
 }
 
 #[test]
-fn the_place_is_stored_as_the_electron_app_stores_it() {
+fn the_place_is_stored_as_earlier_versions_stored_it() {
     use ol_services::window::{bounds_setting, placement_from};
 
     let examples: Value = serde_json::from_str(
-        &std::fs::read_to_string(ol_testkit::oracle(
+        &std::fs::read_to_string(ol_testkit::testdata(
             "fixtures/settings/window-bounds-examples.json",
         ))
         .expect("the examples"),

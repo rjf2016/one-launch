@@ -478,7 +478,7 @@ pub fn read_session(text: &str) -> SessionRead {
 
 const BLOB_HEAD: &str = "{\"v\":1,\"file\":";
 
-// The JSON that is encrypted and stored, byte for byte the Electron app's. It is the session: the caller seals it at once.
+// Byte for byte as earlier versions stored it; it is the session, so the caller seals it at once.
 pub fn serialize_blob(blob: &RiotSessionBlob) -> String {
     // Written straight into a buffer sized for the longest it can be: one that grew would leave a part of the sign-in behind where nothing wipes it.
     let mut written = String::with_capacity(BLOB_HEAD.len() + quoted_capacity(&blob.file) + 1);
@@ -645,7 +645,7 @@ mod tests {
         assert!(matches!(read_session(&inside), SessionRead::Session(_)));
     }
 
-    // Every file the oracle recorded a write for, written both ways: what stands before the block's first line and after its last is the file's own, byte for byte.
+    // Every file a recording wrote, written both ways: what stands before the block's first line and after its last is the file's own, byte for byte.
     #[test]
     fn a_write_keeps_every_byte_outside_the_block_of_every_recorded_file() {
         use ol_testkit::vectors::{Vectors, text};

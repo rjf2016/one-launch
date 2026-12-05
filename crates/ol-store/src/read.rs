@@ -15,7 +15,7 @@ pub(crate) const ACCOUNT: &str = "
          launcher_uid, tags, notes, last_used_at, created_at, updated_at
   FROM accounts";
 
-// The account that goes with MAX(launched_at) is the one SQLite takes from the same row: the Electron app reads it this way, ties included.
+// The account that goes with MAX(launched_at) is the one SQLite takes from the same row, ties included.
 pub(crate) const GAME: &str = "
   SELECT g.id, g.launcher, g.launcher_game_id, g.name, g.install_path, g.installed, g.last_seen_at,
          g.needs_update, g.last_played_at,
@@ -125,7 +125,7 @@ impl Store {
         Ok(Sidebar::from_stored(stored.as_deref()))
     }
 
-    // The rows of the settings table that are this app's own and not among the Electron app's keys.
+    // The settings rows this app adds beside the keys earlier versions stored.
     pub fn preferences_stored(&self) -> Result<usize, StoreError> {
         let mut stored = 0;
         for key in [LibrarySort::KEY, Sidebar::KEY] {

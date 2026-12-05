@@ -56,7 +56,7 @@
   ${endIf}
 !macroend
 
-# The stock check finds the app through WMI or tasklist, which this project does not use (triage X-03): this one reads image names from a Toolhelp snapshot and keeps those in the installer's own Windows session (all of them when its own session cannot be read; none whose session cannot be read) or, for an install for all users, those of every session, since a copy in another session then runs the files that are replaced, asks a Rust copy to quit through its message-only window, and ends by force only the processes it kept.
+# The stock check finds the app through WMI or tasklist, which this project does not use: this one reads image names from a Toolhelp snapshot and keeps those in the installer's own Windows session (all of them when its own session cannot be read; none whose session cannot be read) or, for an install for all users, those of every session, since a copy in another session then runs the files that are replaced, asks a Rust copy to quit through its message-only window, and ends by force only the processes it kept.
 # WM_APP + 3: the app's "quit, asked by the installer" message; its message-only window ignores WM_CLOSE.
 !define OL_QUIT_ASKED 0x8003
 

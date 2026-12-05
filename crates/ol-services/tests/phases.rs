@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Every case of oracle/l1 for what the launch dialog and the recovery dialog say, run against the port. A case is left out only for a reason named here.
+// Every recorded case of what the launch dialog and the recovery dialog say. A case is left out only for a reason named here.
 
 use ol_model::{
     JobAccount, JobGame, JobState, JobStep, JobStepStatus, LaunchJob, LauncherId, PlanAccount,
@@ -150,7 +150,7 @@ fn skipped<'a>(cases: &[&'a str], reason: &'a str) -> Vec<(&'a str, &'a str)> {
 }
 
 #[test]
-fn a_step_belongs_to_the_phase_the_electron_app_puts_it_in() {
+fn a_step_belongs_to_the_recorded_phase() {
     let mut left_out = vec![("lone-surrogate", UNPAIRED)];
     left_out.extend(skipped(
         &[
@@ -192,7 +192,7 @@ fn a_phase_is_named_for_the_user() {
                     &PhaseNames {
                         launcher: &launcher,
                         account: &account,
-                        // The Electron app takes an empty name for no game.
+                        // A recorded empty name stands for no game.
                         game: game.filter(|game| !game.is_empty()),
                     },
                 )
@@ -203,7 +203,7 @@ fn a_phase_is_named_for_the_user() {
 }
 
 #[test]
-fn steps_fall_into_phases_with_the_state_the_electron_app_gives_each() {
+fn steps_fall_into_phases_with_the_recorded_state_of_each() {
     run(
         "l1/core/renderer.phases.groupSteps.json",
         &[("proto-step-id", PROTOTYPE)],
@@ -267,7 +267,7 @@ fn a_plan_lists_the_phases_it_would_run() {
 }
 
 #[test]
-fn the_recovery_prompt_has_the_electron_apps_words() {
+fn the_recovery_prompt_has_the_recorded_words() {
     run(
         "l1/core/renderer.recovery.recoveryCopy.json",
         &skipped(

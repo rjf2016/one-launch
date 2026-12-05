@@ -16,7 +16,7 @@ use ol_platform_fake::{
     RecordingClipboard, ScratchFiles,
 };
 use ol_store::{Store, database_path};
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use ol_vault::{FakeVault, Vault};
 use time::macros::datetime;
 
@@ -59,7 +59,7 @@ impl Run {
     // The password as the fixture stores it, opened here and not by the code under test.
     fn stored_password(&self, account: &Account) -> String {
         let reference =
-            Scratch::with_copy_of("api-clipboard-reference", &oracle("fixtures/data-folder"));
+            Scratch::with_copy_of("api-clipboard-reference", &testdata("fixtures/data-folder"));
         let opened = Store::open_read_only(&database_path(reference.path())).unwrap();
         let sealed = opened.store.account_password(&account.id).unwrap().unwrap();
         FakeVault.decrypt(&sealed).unwrap().expose().to_owned()
@@ -84,7 +84,7 @@ impl Run {
 
 fn run_with(start: impl FnOnce(&Scratch, Platform) -> Backend, clipboard: bool) -> Run {
     let scratch = Scratch::new("api-clipboard");
-    ol_testkit::copy_tree(&oracle("fixtures/data-folder"), &scratch.join("data"));
+    ol_testkit::copy_tree(&testdata("fixtures/data-folder"), &scratch.join("data"));
     let clock = Arc::new(FakeClock::starting_at(datetime!(2026-11-21 10:00:00 UTC)));
     let log = OpLog::new();
     let platform = Platform {

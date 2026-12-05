@@ -231,7 +231,7 @@ pub fn scrollbar(scroll: &PageScroll, always: bool) -> impl IntoElement + use<> 
                 window.refresh();
             });
 
-            // The wheel over the header scrolls the body too, as over the Electron app's sticky header.
+            // The wheel over the header scrolls the body too.
             let wheeled = handle;
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, _| {
                 if phase != DispatchPhase::Bubble

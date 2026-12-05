@@ -17,7 +17,7 @@ use ol_platform_fake::{
     FakeClock, FakeProcesses, FakeRegistry, FakeShell, OpLog, ProcessKnobs, ScratchFiles,
 };
 use ol_runtime::TimingOverrides;
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use ol_vault::Secret;
 use time::OffsetDateTime;
 
@@ -118,7 +118,7 @@ struct World {
 }
 
 fn fixture(name: &str) -> PathBuf {
-    oracle(&format!("fixtures/launchers/epic/{name}"))
+    testdata(&format!("fixtures/launchers/epic/{name}"))
 }
 
 fn text(path: &std::path::Path) -> String {

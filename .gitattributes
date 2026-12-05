@@ -1,6 +1,7 @@
 * text=auto eol=lf
-oracle/** -text
-spec/** -text
+testdata/** -text
+assets/** -text
+installer/upstream/** -text
 *.png binary
 *.ico binary
 *.db binary

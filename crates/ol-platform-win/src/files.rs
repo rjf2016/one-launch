@@ -59,7 +59,7 @@ impl FileReader for WindowsFiles {
             .collect()
     }
 
-    // As the Electron app's realpath gives it: a drive path, or a share as \\server\share.
+    // A drive path, or a share as \\server\share: the form a process path is given in, so the two compare.
     fn resolved(&self, folder: &str) -> Option<String> {
         let real = fs::canonicalize(folder).ok()?;
         let real = real.to_string_lossy();

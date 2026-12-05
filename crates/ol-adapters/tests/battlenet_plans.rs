@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Dry-run plans and preflights held against oracle/tests/goldens: what the Electron app's Battle.net adapter answered in its own tests. The account of each call comes from the golden; the test here only builds the machine those tests ran on: a client folder, the fixture's Battle.net.config and per-account file, the registry values an install leaves, a token under UnifiedAuth, three accounts of which two have a saved token, and the short waits.
+// Dry-run plans and preflights held against the recorded goldens; the test builds only the machine they ran on.
 
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -20,7 +20,7 @@ use ol_platform_fake::{
 use ol_runtime::TimingOverrides;
 use ol_sim::BattlenetSim;
 use ol_testkit::vectors::{difference, sha256_hex};
-use ol_testkit::{Scratch, oracle};
+use ol_testkit::{Scratch, testdata};
 use ol_vault::Secret;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -43,7 +43,7 @@ const GOLDENS: [&str; 6] = [
 const NEVER_RUN: [&str; 2] = [" (reg add /t REG_BINARY)", " (reg delete)"];
 const COMMANDS: [&str; 5] = ["reg add", "reg delete", "reg.exe", "powershell", "cmd"];
 
-// The accounts and saved tokens of the Electron tests, held in memory. A plan may read them and nothing else: every write is refused.
+// The goldens' accounts and saved tokens, in memory: a plan may read them, and every write is refused.
 struct Book {
     accounts: Mutex<Vec<AccountRef>>,
     sessions: Vec<(LauncherSession, String)>,
@@ -126,14 +126,14 @@ struct World {
 }
 
 fn read_json(relative: &str) -> Value {
-    serde_json::from_str(&fs::read_to_string(oracle(relative)).unwrap()).unwrap()
+    serde_json::from_str(&fs::read_to_string(testdata(relative)).unwrap()).unwrap()
 }
 
 fn fixture(name: &str) -> String {
-    fs::read_to_string(oracle(&format!("fixtures/launchers/battlenet/{name}"))).unwrap()
+    fs::read_to_string(testdata(&format!("fixtures/launchers/battlenet/{name}"))).unwrap()
 }
 
-// The nth token the Electron tests' scripted client makes up.
+// The nth token the goldens' scripted client makes up.
 fn token(number: u32) -> String {
     format!("01000000d08c9ddf{number:04x}{}", "ab".repeat(24))
 }
@@ -326,7 +326,7 @@ fn without_root(value: &mut Value, root: &str) {
     }
 }
 
-// The Electron app ran reg.exe for these two steps; this build writes through the registry API, the owner's word of 2026-11-27, see plan/GAPS.md under Battle.net.
+// These two steps write through the registry API, not reg.exe as in the goldens.
 fn without_the_commands_this_build_never_runs(value: &mut Value) {
     match value {
         Value::Object(fields) => {
@@ -364,7 +364,7 @@ fn step_details(value: &Value, into: &mut Vec<String>) {
     }
 }
 
-// Puts the first calls of a golden to the port, each on the machine `before` has prepared for it. The calls after them are real switches and restores, which are not put here.
+// Only the first calls of a golden are put to the adapter: the calls after them are real switches and restores.
 fn check(golden: &str, before: &[&dyn Fn(&mut World)]) {
     let recorded = read_json(&format!("tests/goldens/{golden}.json"));
     let calls = recorded["calls"].as_array().unwrap();
@@ -421,7 +421,7 @@ fn client_running(world: &mut World) {
     world.processes.set_running("Battle.net.exe", true);
 }
 
-// The config with one line changed, as the Electron tests change it.
+// The config with one line changed, as the goldens change it.
 fn config_with(world: &World, from: &str, to: &str) {
     let changed = fixture("Battle.net.config").replace(from, to);
     assert!(changed.contains(to), "the fixture has the line");

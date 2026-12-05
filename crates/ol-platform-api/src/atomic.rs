@@ -134,7 +134,7 @@ fn stage(
                     format!("{} is not a file", file.target.display()),
                 ));
             }
-            // A rename over a read-only file fails, as the Electron app's did: refused before anything is touched.
+            // A rename over a read-only file fails: refused before anything is touched.
             Ok(found) if found.permissions().readonly() => {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,

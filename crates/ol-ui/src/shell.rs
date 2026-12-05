@@ -26,7 +26,7 @@ use crate::widgets::{Appeared, Button, Tone, panel_shadow, spinner, tip};
 
 const SIDEBAR: f32 = 224.;
 const SIDEBAR_COLLAPSED: f32 = 60.;
-// The Library gets this long to paint first, as in the Electron app.
+// The Library gets this long to paint first.
 const WHATS_NEW_DELAY: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -215,7 +215,7 @@ enum Welcome {
     },
 }
 
-// The Library lives as long as the window, so its posters stay decoded; the other screens are made afresh at each visit, as the Electron app's are.
+// The Library lives as long as the window, so its posters stay decoded; the other screens are made afresh at each visit.
 enum Page {
     Library,
     Accounts(Entity<AccountsView>),
@@ -280,7 +280,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // Decided apart, as by the Electron app's two hosts.
         cx.spawn_in(window, {
             let backend = backend.clone();
             async move |this, cx| {
@@ -428,7 +427,7 @@ impl Shell {
         cx.notify();
     }
 
-    // As the Electron app's restartToUpdate: the page with unsaved edits has its say first, then the backend is asked; the app quits once it has said yes.
+    // The page with unsaved edits has its say first, then the backend is asked; the app quits once it has said yes.
     fn restart_to_update(
         &mut self,
         from: RestartFrom,
@@ -636,7 +635,7 @@ impl Shell {
         }
     }
 
-    // The sidebar and Ctrl+1/2/3. Accounts goes back to the list from an account's page, as in the Electron app.
+    // Accounts goes back to the list from an account's page.
     fn navigate(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
         let on_list = matches!(self.page, Page::Accounts(_));
         if screen == self.page.screen() && (screen != Screen::Accounts || on_list) {
@@ -969,7 +968,7 @@ impl Shell {
             }
             return false;
         }
-        // As in the Electron app: neither a dialog nor a text field gives these keys up.
+        // Neither a dialog nor a text field gives these keys up.
         if only_control && !self.typing(window, cx) {
             let taken = match keystroke.key.as_str() {
                 "b" => {
@@ -1058,7 +1057,7 @@ impl Shell {
             )
     }
 
-    // The Electron app's Preview mode card: a click opens Settings on Advanced, where the switch is.
+    // The Preview mode card: a click opens Settings on Advanced, where the switch is.
     fn render_preview_card(&self, open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id("preview-card")
@@ -1111,7 +1110,7 @@ impl Shell {
             })
     }
 
-    // The Electron app's Update ready card: shown while a verified update waits, and never dismissed.
+    // The Update ready card: shown while a verified update waits, and never dismissed.
     fn render_update_card(&self, open: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let Some(UpdateStatus::Ready { version }) = &self.update else {
             return None;
@@ -1561,7 +1560,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_update_card_says_what_the_electron_card_says() {
+    fn the_update_card_says_what_is_ready_and_how_to_install_it() {
         assert_eq!(
             card_lines("1.0.0-beta.4", false, None),
             (

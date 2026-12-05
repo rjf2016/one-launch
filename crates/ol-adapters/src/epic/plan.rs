@@ -1,4 +1,4 @@
-// The plan of an Epic switch: everything the real switch would read, and every change it would make, in the Electron app's own words. Nothing here changes anything, and nothing is decrypted.
+// Read-only, and nothing is decrypted.
 
 use ol_formats::epic::session::{fingerprint_of, short_fingerprint};
 use ol_formats::js;

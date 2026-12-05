@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Dry-run plans and preflights held against oracle/tests/goldens: what the Electron app's Riot adapter answered in its own tests. The account of each call comes from the golden; the test here only builds the machine those tests ran on: a client folder, the metadata of five products of which two are installed, the fixture's session file with Main signed in, three accounts of which Alt has a saved sign-in, and the short waits. Below them, the adapter's own rules on that machine: what it does to a process, and what a running game or a process list that cannot be read refuses.
+// Dry-run plans and preflights held against the recorded goldens on the machine they ran on, then the adapter's own rules on that machine.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -18,7 +18,7 @@ use ol_platform_fake::{
 use ol_runtime::TimingOverrides;
 use ol_sim::fake_session_file;
 use ol_testkit::vectors::{difference, sha256_hex};
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::Secret;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -31,7 +31,7 @@ const MAIN_UID: &str = "11111111-1111-4111-8111-111111111111";
 const ALT_UID: &str = "33333333-3333-4333-8333-333333333333";
 const UNINSTALL: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
-// The accounts and saved sign-ins of the Electron tests, held in memory. A plan may read them and nothing else: every write is refused.
+// The goldens' accounts and saved sign-ins, in memory: a plan may read them, and every write is refused.
 struct Book {
     accounts: Mutex<Vec<AccountRef>>,
     sessions: Vec<(LauncherSession, String)>,
@@ -114,18 +114,18 @@ struct World {
 }
 
 fn read_json(relative: &str) -> Value {
-    serde_json::from_str(&fs::read_to_string(oracle(relative)).unwrap()).unwrap()
+    serde_json::from_str(&fs::read_to_string(testdata(relative)).unwrap()).unwrap()
 }
 
 fn fixture(name: &str) -> Vec<u8> {
-    fs::read(oracle(&format!("fixtures/launchers/riot/{name}"))).unwrap()
+    fs::read(testdata(&format!("fixtures/launchers/riot/{name}"))).unwrap()
 }
 
 fn forward(path: &std::path::Path) -> String {
     path.to_str().unwrap().replace('\\', "/")
 }
 
-// The refresh token of Alt's saved copy, as the Electron tests make it up.
+// The refresh token of Alt's saved copy, as the goldens make it up.
 fn alt_token() -> String {
     format!("placeholder-refresh-token-for-alt-{}", "b".repeat(40))
 }
@@ -167,7 +167,7 @@ impl World {
     }
 }
 
-// A product's metadata folder as the Electron tests lay it down.
+// A product's metadata folder as the goldens lay it down.
 fn product(scratch: &Scratch, id: &str, install: Option<&PathBuf>, ok: bool, folder: bool) {
     let metadata = scratch
         .join("ProgramData")
@@ -474,7 +474,7 @@ fn answer(world: &World, call: &Value) -> Result<Value, AdapterError> {
     Ok(plan_json(&adapter.build_switch_plan(&account, game)?.0))
 }
 
-// Puts the calls of a golden that `before` has a machine for to the port, each on the machine prepared for it. A call it has None for is a real switch, which is not put here.
+// A call `before` has None for is a real switch, which is not put to the adapter.
 type Prepare<'p> = Option<&'p dyn Fn(&mut World)>;
 
 fn check(golden: &str, before: &[Prepare<'_>]) {

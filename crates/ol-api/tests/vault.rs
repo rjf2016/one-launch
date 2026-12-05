@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// The Encryption panel: the vault's states, its self-test, and a reset that removes exactly what the Electron app's removes, on the fixtures' stand-in vault and on a data folder's own vault under a protector of the test's.
+// The Encryption panel: the vault's states, its self-test, and a reset that removes exactly what no key opens, on the fixtures' stand-in vault and on a data folder's own vault under a protector of the test's.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -21,7 +21,7 @@ use ol_model::{Account, Ciphertext, JobState, LaunchJob, LauncherId, SecretKey};
 use ol_platform_api::{DataProtector, ProtectError, Zeroizing};
 use ol_sim::FakeLaunchers;
 use ol_store::{Store, database_path};
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::{FakeVault, OsCryptVault, PROBE_VALUE, Recovered, Vault, local_state_path};
 use time::macros::datetime;
 
@@ -211,7 +211,7 @@ fn assert_reset(
 
 #[test]
 fn a_reset_on_the_stand_in_vault_removes_only_what_it_cannot_open() {
-    let scratch = Scratch::with_copy_of("api-vault", &oracle("fixtures/data-folder"));
+    let scratch = Scratch::with_copy_of("api-vault", &testdata("fixtures/data-folder"));
     let data_dir = scratch.path().to_path_buf();
     let before = rows(&data_dir);
     let with_password = before
@@ -317,8 +317,8 @@ fn a_reset_on_the_stand_in_vault_removes_only_what_it_cannot_open() {
 fn fake_machine(scratch: &Scratch) -> FakeLaunchers {
     let launchers_dir = scratch.join("launchers");
     ol_sim::lay_down(
-        &oracle("fixtures/dev-only/fake-launchers/all-four"),
-        &oracle("fixtures/launchers"),
+        &testdata("fixtures/dev-only/fake-launchers/all-four"),
+        &testdata("fixtures/launchers"),
         &launchers_dir,
     )
     .unwrap();
@@ -516,7 +516,7 @@ fn every_state_of_the_vault_is_reported_as_the_encryption_panel_reads_it() {
     backend.shut_down();
 
     // The fixture's probe was sealed by the stand-in, which a key of this folder's own does not open: the key it was sealed with is lost.
-    let copied = Scratch::with_copy_of("api-vault", &oracle("fixtures/data-folder"));
+    let copied = Scratch::with_copy_of("api-vault", &testdata("fixtures/data-folder"));
     fs::remove_dir_all(copied.join("chromium")).unwrap();
     let backend = Backend::start_with_vault_of_data_folder(
         copied.path().to_path_buf(),
@@ -540,7 +540,7 @@ fn every_state_of_the_vault_is_reported_as_the_encryption_panel_reads_it() {
 
 #[test]
 fn the_self_test_leaves_nothing_behind() {
-    let scratch = Scratch::with_copy_of("api-vault", &oracle("fixtures/data-folder"));
+    let scratch = Scratch::with_copy_of("api-vault", &testdata("fixtures/data-folder"));
     let data_dir = scratch.path().to_path_buf();
     let mut expected = rows(&data_dir).secrets;
     expected.remove(SecretKey::DiagnosticsRoundtrip.as_str());
@@ -912,8 +912,8 @@ fn after_a_reset_the_switchs_own_thread_seals_with_the_new_key() {
     let data_dir = scratch.join("data");
     let launchers_dir = scratch.join("launchers");
     ol_sim::lay_down(
-        &oracle("fixtures/dev-only/fake-launchers/all-four"),
-        &oracle("fixtures/launchers"),
+        &testdata("fixtures/dev-only/fake-launchers/all-four"),
+        &testdata("fixtures/launchers"),
         &launchers_dir,
     )
     .unwrap();

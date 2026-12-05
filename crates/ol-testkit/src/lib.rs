@@ -17,9 +17,9 @@ pub fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-pub fn oracle(relative: &str) -> PathBuf {
-    let path = workspace_root().join("oracle").join(relative);
-    assert!(path.exists(), "oracle/{relative} is missing");
+pub fn testdata(relative: &str) -> PathBuf {
+    let path = workspace_root().join("testdata").join(relative);
+    assert!(path.exists(), "testdata/{relative} is missing");
     path
 }
 

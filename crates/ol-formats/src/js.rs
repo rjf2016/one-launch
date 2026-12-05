@@ -1,4 +1,4 @@
-// The Electron app decides what is blank, how long a text is and what a digit is by JavaScript's rules, and launcher files are read by the same rules here.
+// Blank, length and digit by JavaScript's rules, so launcher files and stored text read as they always have.
 
 pub const WHITESPACE_CLASS: &str = r"[\t\n\x0B\x0C\r \u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}]";
 

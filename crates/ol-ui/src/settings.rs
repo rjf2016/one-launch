@@ -35,7 +35,6 @@ mod launchers;
 
 pub use launchers::KnownStatuses;
 
-// The tabs, in the Electron app's order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettingsTab {
     #[default]
@@ -88,7 +87,7 @@ impl Pick {
         }
     }
 
-    // The stored value and what the list says. A number of snapshots stored outside the list is offered too, as in the Electron app.
+    // A number of snapshots stored outside the list is offered too.
     fn choices(self, settings: &Settings) -> Vec<(String, String)> {
         let owned = |choices: &[(&str, &str)]| {
             choices
@@ -224,7 +223,6 @@ fn failure_line(status: &UpdateStatus) -> Option<String> {
     })
 }
 
-// Hours and minutes in the clock of the regional settings, as the Electron app's short time style gives them.
 fn hours_and_minutes(
     at: &str,
     offset_of: impl Fn(i64) -> Option<i32>,
@@ -493,7 +491,7 @@ impl SettingsView {
         self.write(key, next.to_string(), cx);
     }
 
-    // Shown at once and stored at once, as in the Electron app; a refusal says so under the row and the page reads the settings again.
+    // Shown at once and stored at once; a refusal says so under the row and the page reads the settings again.
     fn write(&mut self, key: SettingKey, value: String, cx: &mut Context<Self>) {
         let Some(settings) = &mut self.settings else {
             return;
@@ -569,7 +567,6 @@ impl SettingsView {
         cx.notify();
     }
 
-    // Choosing the value already chosen changes nothing, as in the Electron app.
     fn choose(&mut self, pick: Pick, index: usize, cx: &mut Context<Self>) {
         self.menu = None;
         self.focus = Some(Control::Pick(pick));
@@ -622,7 +619,7 @@ impl SettingsView {
             return;
         }
         self.confirm_reset = ask.then(Appeared::now);
-        // The button that had the keyboard is gone, as in the Electron app: the next Enter presses nothing.
+        // The button that had the keyboard is gone: the next Enter presses nothing.
         self.focus = None;
         cx.notify();
     }
@@ -1740,7 +1737,7 @@ mod tests {
     }
 
     #[test]
-    fn the_version_row_says_what_the_electron_panel_says() {
+    fn the_version_row_says_how_the_update_stands() {
         let ready = UpdateStatus::Ready {
             version: "1.0.0-beta.4".to_owned(),
         };
@@ -1791,7 +1788,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_step_is_told_under_the_panel_as_the_electron_panel_tells_it() {
+    fn a_failed_step_is_told_under_the_panel() {
         let failed = |step| UpdateStatus::Failed {
             step,
             message: "the update server answered HTTP 503".to_owned(),

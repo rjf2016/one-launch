@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Every case of oracle/l1/riot, run against the port. A case is left out only for a reason named here, and the test says which cases it left out.
+// Every recorded case of Riot, run against the parser; a case is left out only for a reason named here.
 
 use ol_formats::riot::client_log::{LogEvent, SignedInHow, parse_log_events};
 use ol_formats::riot::lockfile::parse_lockfile;
@@ -19,7 +19,7 @@ fn error(message: impl std::fmt::Display) -> Answer {
     Answer::Error(json!({ "name": "Error", "message": message.to_string() }))
 }
 
-// A file whose lines do not all end the same way. The port keeps each line's own end; the Electron app ends every line of what it writes with CRLF once the file holds one.
+// The writer keeps each line's own end; the recording ends every line with CRLF once the file holds one.
 fn has_mixed_line_ends(text: &str) -> bool {
     let bare = text
         .match_indices('\n')
@@ -27,12 +27,10 @@ fn has_mixed_line_ends(text: &str) -> bool {
     bare && text.contains("\r\n")
 }
 
-// A text with every line end made CRLF, as the Electron app joins the lines of such a file.
 fn joined_with_crlf(text: &str) -> String {
     ol_formats::js::lines(text).collect::<Vec<_>>().join("\r\n")
 }
 
-// What the port wrote, as the recording has it: for a file with mixed line ends, with the line ends the Electron app would have given every line.
 fn as_recorded(before: &str, written: String) -> String {
     if has_mixed_line_ends(before) {
         joined_with_crlf(&written)
@@ -240,7 +238,7 @@ fn splice_session_block_cases() {
     });
 }
 
-// Six recorded files have mixed line ends: there the port is held to the recording with the line ends made alike, and to its own rule, that no byte outside the block changes, by the test beside the splice.
+// Six recorded files have mixed line ends: there the writer is held to the recording with the line ends made alike, and to its own rule, that no byte outside the block changes, by the test beside the splice.
 #[test]
 fn the_cases_with_mixed_line_ends_are_the_six_known() {
     let mixed = |file: &str| -> Vec<String> {

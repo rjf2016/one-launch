@@ -1,4 +1,4 @@
-// The registry as a 64-bit program sees it, which is what the Electron app's reg.exe read: a key the 32-bit view holds is named with WOW6432Node by the adapter that wants it.
+// The registry as a 64-bit program sees it: a key the 32-bit view holds is named with WOW6432Node by the adapter that wants it.
 
 use std::fmt::Write as _;
 

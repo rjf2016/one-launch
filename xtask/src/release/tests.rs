@@ -56,7 +56,7 @@ pub(super) fn scratch(name: &str) -> PathBuf {
 }
 
 fn fixture(name: &str) -> String {
-    workspace::read(&format!("oracle/fixtures/updates/{name}")).unwrap()
+    workspace::read(&format!("testdata/fixtures/updates/{name}")).unwrap()
 }
 
 fn field(text: &str, name: &str) -> String {

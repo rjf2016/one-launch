@@ -36,7 +36,7 @@ pub fn read_launcher_bytes(
     Ok(bytes)
 }
 
-// As the Electron app decodes a launcher file: a byte order mark stays, and a byte that is not UTF-8 becomes U+FFFD.
+// Lossy on purpose: a byte order mark stays, and a byte that is not UTF-8 becomes U+FFFD.
 pub fn read_launcher_text(
     files: &dyn FileReader,
     path: &str,

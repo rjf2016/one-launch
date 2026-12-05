@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Every case of oracle/l1 for the Steam text formats and the path rules, run against the port. A case is left out only for a reason named here, and the test says which cases it left out.
+// Every recorded case of the Steam text formats and the path rules, run against the parser; a case is left out only for a reason named here.
 
 use ol_formats::steam::bootstrap_log::update_in_progress;
 use ol_formats::steam::login_log::{

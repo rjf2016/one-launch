@@ -1,4 +1,4 @@
-// Windows paths as the Electron app handles them: Node's win32 path rules, worked on UTF-16 units because the lengths they compare are counted in them.
+// Node's win32 path rules, on UTF-16 units because the lengths they compare are counted in them.
 
 use crate::js;
 

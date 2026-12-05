@@ -262,7 +262,6 @@ struct Active {
     picks_at_start: u64,
 }
 
-// Which games wait for a lookup and which are being looked up, as the Electron app's service keeps them.
 pub struct Queue {
     concurrency: usize,
     // In the order asked.

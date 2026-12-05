@@ -83,7 +83,7 @@ pub struct Projector<'a> {
     data_dir: &'a Path,
 }
 
-// A text with the digits after each stamp replaced, as the oracle masks what a scripted client stamps.
+// A text with the digits after each stamp replaced, as the recordings mask what a scripted client stamps.
 fn without_stamps(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -526,7 +526,7 @@ fn at_path(value: &mut Value, path: &[&str], change: &dyn Fn(&mut Value)) {
     }
 }
 
-// Applies the oracle's rules to a report: every id and both folders wherever they appear, and <ts> at the places the script's normalisation file lists under the rule "ts". The write of a snapshot's manifest loses its digest, because a manifest holds its own time.
+// The recordings' normalisation rules; the write of a snapshot's manifest loses its digest, because a manifest holds its own time.
 pub fn normalise(report: &mut Value, aliases: &Aliases<'_>, rules: &Value) {
     let mut ids = aliases.ids.clone();
     for (index, job) in aliases.jobs.iter().enumerate() {

@@ -5,9 +5,9 @@ use regex::Regex;
 
 use crate::workspace::{self, Member, Workspace};
 
-pub const DESIGN: &str = "plan/design/architecture.md";
+pub const DESIGN: &str = "docs/architecture.md";
 const HEADING: &str = "### Crate graph";
-const GPUI_CRATES: [&str; 4] = ["ol-app", "ol-automation", "ol-ui", "ol-ui-kit"];
+const GPUI_CRATES: [&str; 3] = ["ol-app", "ol-ui", "ol-ui-kit"];
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Row {
@@ -75,23 +75,12 @@ pub fn parse(markdown: &str) -> Result<BTreeMap<String, Row>> {
 pub fn problems(design: &BTreeMap<String, Row>, members: &[Member]) -> Vec<String> {
     let mut problems = Vec::new();
     let all: BTreeSet<&str> = members.iter().map(|member| member.name.as_str()).collect();
-    let spikes: BTreeSet<&str> = members
-        .iter()
-        .filter(|member| member.is_spike())
-        .map(|member| member.name.as_str())
-        .collect();
 
     for member in members {
         let name = &member.name;
-        if member.is_spike() {
-            if design.contains_key(name) {
-                problems.push(format!("{name}: a spike has no row in the crate graph"));
-            }
-            continue;
-        }
         if !member.dir.starts_with("crates/") && member.dir != "xtask" {
             problems.push(format!(
-                "{name}: {} is outside crates/, spikes/ and xtask",
+                "{name}: {} is outside crates/ and xtask",
                 member.dir
             ));
         }
@@ -105,12 +94,6 @@ pub fn problems(design: &BTreeMap<String, Row>, members: &[Member]) -> Vec<Strin
                 .collect()
         };
         let (depends, tests) = (declared(false), declared(true));
-
-        for spike in depends.iter().chain(&tests) {
-            if spikes.contains(spike.as_str()) {
-                problems.push(format!("{name}: depends on the spike {spike}"));
-            }
-        }
 
         match design.get(name) {
             None => problems.push(format!("{name}: has no row in the crate graph of {DESIGN}")),
@@ -225,7 +208,6 @@ After the table.
                 &[],
                 &["ol-model", "gpui-pre", "gpui-pre-macros"],
             ),
-            member("s01", "spikes/s01", &["gpui-pre"], &[], &["gpui-pre"]),
         ]
     }
 
@@ -331,14 +313,6 @@ After the table.
     }
 
     #[test]
-    fn a_product_crate_that_depends_on_a_spike_fails() {
-        let mut members = matching();
-        members[2] = member("ol-testkit", "crates/ol-testkit", &[], &["s01"], &[]);
-        let problems = found(&members);
-        assert!(problems.contains(&"ol-testkit: depends on the spike s01".to_owned()));
-    }
-
-    #[test]
     fn a_crate_without_a_row_and_a_row_without_a_crate_fail() {
         let mut members = matching();
         members[2] = member("ol-extra", "crates/ol-extra", &[], &[], &[]);
@@ -359,7 +333,7 @@ After the table.
     fn a_member_in_another_folder_fails() {
         let mut members = matching();
         members[2] = member("ol-testkit", "tools/ol-testkit", &[], &[], &[]);
-        assert!(found(&members)[0].contains("is outside crates/, spikes/ and xtask"));
+        assert!(found(&members)[0].contains("is outside crates/ and xtask"));
     }
 
     #[test]

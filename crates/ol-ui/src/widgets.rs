@@ -46,7 +46,7 @@ fn turning(id: impl Into<ElementId>, glyph: Svg) -> AnyElement {
         .into_any_element()
 }
 
-// Fades to half and back every two seconds, as the Electron app's pulse does.
+// Fades to half and back every two seconds.
 pub fn pulsing(id: impl Into<ElementId>, glyph: Svg) -> AnyElement {
     glyph
         .with_animation(id, Animation::new(PULSE).repeat(), |glyph, beat| {
@@ -85,7 +85,7 @@ struct Tip(SharedString);
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        // Below the pointer and not under it, where the Electron app's tooltips stand.
+        // Below the pointer and not under it.
         div().pt(px(18.)).child(
             div()
                 .px(px(8.))
@@ -216,7 +216,7 @@ impl Button {
         self
     }
 
-    // The button Enter presses: it carries the ring the Electron app draws round the button that has the keyboard.
+    // The button Enter presses carries the focus ring.
     pub fn leading(mut self, leads: bool) -> Self {
         self.leads = leads;
         self
@@ -588,7 +588,7 @@ pub fn menu_chevron(open: bool, hex: u32, opacity: f32) -> AnyElement {
     }
 }
 
-// The ring the Electron app draws round what has the keyboard (`:focus-visible`: 2 px of accent, 2 px out), drawn without moving anything.
+// The focus ring, 2 px of accent 2 px out, drawn without moving anything.
 pub fn ringed(child: impl IntoElement, radius: Option<f32>) -> Div {
     div()
         .flex_none()
@@ -612,7 +612,6 @@ fn knob_shadow() -> Vec<BoxShadow> {
     ]
 }
 
-// The Electron app's Toggle: a switch 44 by 24 px whose knob stands right while it is on.
 pub fn switch(
     id: impl Into<ElementId>,
     on: bool,
@@ -661,7 +660,6 @@ pub fn switch(
     }
 }
 
-// The Electron app's TabList: text tabs over a line, the chosen one underlined in accent.
 pub fn tab_strip(
     labels: &[&'static str],
     chosen: usize,
@@ -719,7 +717,6 @@ pub fn spot_of(spot: &Spot) -> impl IntoElement + use<> {
         .size_full()
 }
 
-// The Electron app's Dropdown trigger: the chosen value and a chevron, which turns while the menu is open.
 pub fn dropdown_trigger(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -788,7 +785,6 @@ const MENU_LEAST: f32 = 176.;
 const MENU_GAP: f32 = 6.;
 const MENU_EDGE: f32 = 8.;
 
-// As the Electron app places its menu: under the trigger when it fits, else over it, its left edge on the trigger's and kept 8 px inside the window.
 pub fn dropdown_place(
     trigger: Bounds<Pixels>,
     viewport: Size<Pixels>,
@@ -815,7 +811,6 @@ pub struct DropdownMenu {
     pub least: Pixels,
 }
 
-// The Electron app's Dropdown list: the row under the pointer or the arrows lit, a check by the chosen one.
 pub fn dropdown_menu(
     menu: DropdownMenu,
     light: impl Fn(&usize, &mut Window, &mut App) + 'static,
@@ -869,7 +864,6 @@ pub fn dropdown_menu(
         }))
 }
 
-// A labelled row inside a panel, as the Electron app's Row: the label and hint on the left, a refusal under them, the control or value on the right.
 pub fn setting_row(
     label: impl Into<SharedString>,
     hint: Option<SharedString>,
@@ -960,9 +954,8 @@ mod tests {
         Bounds::new(point(px(x), px(y)), size(px(width), px(32.)))
     }
 
-    // Where the Electron app's shots put the menus: 154 under Epic launch link, 161 under Log level and kept 8 px inside the window.
     #[test]
-    fn a_menu_opens_where_the_electron_app_opens_it() {
+    fn a_menu_opens_under_its_trigger_inside_the_window() {
         let window = size(px(1280.), px(800.));
         assert_eq!(
             dropdown_place(trigger(1029., 321., 186.), window, 2),

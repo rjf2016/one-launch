@@ -120,7 +120,7 @@ pub mod launchers {
         Launchers::on(platform, std::sync::Arc::new(ol_vault::FakeVault))
     }
 
-    // The launchers on this PC, in the folders Windows names. They get the data folder's own vault from `Backend::start_on_this_pc`, which opens its key, or makes one for a folder that has none, as the Electron app does at its first start.
+    // The launchers on this PC, in the folders Windows names. They get the data folder's own vault from `Backend::start_on_this_pc`, which opens its key, or makes one for a folder that has none.
     pub fn on_this_pc(
         platform: ol_platform_api::Platform,
         folders: &ol_platform_api::LauncherFolders,

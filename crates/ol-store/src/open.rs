@@ -140,7 +140,7 @@ fn prepare(conn: &Connection, busy_timeout: Duration) -> Result<(), StoreError> 
     prepared.map_err(opening)
 }
 
-// A sort or a statement journal that outgrows its memory would otherwise spill into a file in %TEMP%, rows and all. The Electron app leaves this at SQLite's default.
+// A sort or a statement journal that outgrows its memory would otherwise spill into a file in %TEMP%, rows and all.
 fn keep_out_of_temp(conn: &Connection) -> Result<(), StoreError> {
     Ok(conn.pragma_update(None, "temp_store", "MEMORY")?)
 }

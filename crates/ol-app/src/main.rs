@@ -52,7 +52,7 @@ use crate::boxes::Boxes;
 // Open only in a build made on a GitHub-hosted runner by the release workflow: build.rs decides.
 include!(concat!(env!("OUT_DIR"), "/installed_build.rs"));
 const TITLE: &str = "One Launch";
-// As in the Electron app: no picture of a fake run can pass for a real one.
+// No capture of a fake run can pass for a real one.
 #[cfg(feature = "fake")]
 const FAKE_TITLE: &str = "One Launch (fake launchers)";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -435,7 +435,7 @@ fn this_copy(installed: bool, source: DataDirSource) -> ThisCopy {
     )
 }
 
-// What Start with Windows writes to. An installed build's is this user's Run value, never beside a capture, a probe or --doctor; a run on fake launchers keeps it in this process, as the Electron app's fake does; any other run has none, and the row stays unavailable.
+// What Start with Windows writes to. An installed build's is this user's Run value, never beside a capture, a probe or --doctor; a run on fake launchers keeps it in this process; any other run has none, and the row stays unavailable.
 #[derive(Debug, PartialEq, Eq)]
 enum StartWithWindows {
     #[cfg(not(feature = "fake"))]
@@ -605,7 +605,7 @@ struct Life {
     // "Quit anyway" was answered: the switch is being stopped, and the app quits when it has.
     stopping: Cell<bool>,
     quiet: bool,
-    // Stored as maximised meanwhile, as the Electron app's pending maximize is.
+    // A maximise still to come; the window is stored as maximised meanwhile.
     pending_maximize: Cell<bool>,
     bounds_timer: RefCell<Option<Task<()>>>,
 }
@@ -621,7 +621,6 @@ impl Life {
     }
 }
 
-// What the launchers run on: nothing yet in the app itself, a scenario folder in a build with the fake launchers.
 enum Machine {
     None,
     #[cfg(feature = "fake")]
@@ -629,7 +628,7 @@ enum Machine {
 }
 
 fn main() -> ExitCode {
-    // Before any window or tray icon, as the Electron app does in every run.
+    // Before any window or tray icon, in every run.
     own_process::set_app_user_model_id();
     launch(INSTALLED)
 }
@@ -709,7 +708,7 @@ fn second_start_quiet(args: &Args) -> bool {
     args.check.is_some()
 }
 
-// Before the log, the database and the vault, as the Electron app's lock.
+// Before the log, the database and the vault.
 fn claim(args: &Args, boxes: Boxes) -> Result<Instance, ExitCode> {
     let claimed = if args.relaunched {
         instance::claim_waiting(&args.data_dir, RELAUNCH_WAIT)
@@ -1269,7 +1268,7 @@ fn open(args: Args, opened: Opened, cx: &mut App) -> anyhow::Result<()> {
     })
     .detach();
 
-    // In a task and not here: adding the icon waits on the shell, Windows may hand the GPUI window a message meanwhile, and GPUI cannot take one while the app is being updated. The icon is there while Minimize One Launch to System Tray is on, as in the Electron app.
+    // In a task and not here: adding the icon waits on the shell, Windows may hand the GPUI window a message meanwhile, and GPUI cannot take one while the app is being updated. The icon is there while Minimize One Launch to System Tray is on.
     cx.spawn({
         let life = Rc::clone(&life);
         async move |cx| {
@@ -1393,7 +1392,7 @@ fn open(args: Args, opened: Opened, cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
-// A hidden or minimised window keeps the place it was last seen at (triage S11.5-04).
+// A hidden or minimised window keeps the place it was last seen at.
 fn remember_bounds(life: &Life, window: &Window) {
     let Some(native) = AppWindow::on_this_thread() else {
         return;
@@ -1453,7 +1452,7 @@ fn after_the_next_frame(window: &mut Window, what: &'static str) {
     });
 }
 
-// After the first paint and not before it, as in the Electron app: the copy must not hold up the window.
+// After the first paint, so the copy does not hold up the window.
 async fn copy_database(backend: &Backend, cx: &AsyncApp) {
     capture::pause(COPY_DELAY, cx).await;
     let _ = backend.back_up_database().await;
@@ -1521,7 +1520,7 @@ fn hide_window() -> bool {
     true
 }
 
-// "Quit anyway": the window and the tray stay while the switch is asked to stop and puts back what it must; the app quits once the job has ended. The Electron app gives up after 10 s; this waits for the switch's own timeouts.
+// "Quit anyway": the window and the tray stay while the switch is asked to stop and puts back what it must; the app quits once the job has ended, which waits for the switch's own timeouts.
 fn quit_after_the_switch(life: &Rc<Life>, cx: &mut App) {
     life.stopping.set(true);
     if life.backend.is_busy() {
@@ -1541,7 +1540,7 @@ fn quit_after_the_switch(life: &Rc<Life>, cx: &mut App) {
     .detach();
 }
 
-// The tray's Quit: during a switch the window is shown and the question asked, as the Electron app's before-quit does.
+// The tray's Quit: during a switch the window is shown and the question asked.
 fn request_quit(life: &Life, cx: &mut AsyncApp) {
     if life.stopping.get() {
         return show_window(life);
@@ -1774,7 +1773,7 @@ mod tests {
         let name = concat!("Riot", "Loopback");
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut named = Vec::new();
-        let mut folders = vec![root.join("crates"), root.join("xtask"), root.join("spikes")];
+        let mut folders = vec![root.join("crates"), root.join("xtask")];
         while let Some(folder) = folders.pop() {
             let Ok(entries) = std::fs::read_dir(&folder) else {
                 continue;
@@ -1890,7 +1889,6 @@ mod tests {
         !asked()
     }
 
-    // An installed copy is to get its real kit in a later piece. Until then no start of a build without the fake launchers hands the updater anything, so every copy says it is off and nothing asks the release feed.
     #[cfg(not(feature = "fake"))]
     #[test]
     fn a_development_build_hands_the_updater_nothing() {
@@ -2368,7 +2366,7 @@ mod tests {
     }
 
     #[test]
-    fn an_installed_build_reads_the_data_folder_as_the_electron_app_and_ignores_the_unknown() {
+    fn an_installed_build_reads_the_data_folder_as_earlier_versions_did_and_ignores_the_unknown() {
         let mut unknown: Vec<&[&str]> = vec![
             &[],
             &["--updated"],

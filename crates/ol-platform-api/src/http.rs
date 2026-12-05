@@ -28,7 +28,7 @@ const STORE_ITEMS_PATH: &str = "/IStoreBrowseService/GetItems/v1";
 const STORE_ITEMS_HEAD: &str = "input_json=%7B%22ids%22%3A%5B%7B%22appid%22%3A";
 const STORE_ITEMS_TAIL: &str = "%7D%5D%2C%22context%22%3A%7B%22language%22%3A%22english%22%2C%22country_code%22%3A%22US%22%7D%2C%22data_request%22%3A%7B%22include_assets%22%3Atrue%7D%7D";
 
-// What every request carries beside Host: what the Electron app's fetch sends for a request without headers of its own, less Accept-Encoding, because this app decodes no encoding.
+// Beside Host, what JavaScript's fetch sends for a request without headers of its own, less Accept-Encoding, because this app decodes no encoding.
 pub const FIXED_HEADERS: [(&str, &str); 4] = [
     ("accept", "*/*"),
     ("accept-language", "*"),
@@ -302,7 +302,7 @@ impl HttpResponse {
     }
 }
 
-// Worded as the Electron app's fetch words them, because the sentence is kept as the reason a cover was not found. The word of `Failed` says where it failed, for the log; none can carry a header.
+// Worded as JavaScript's fetch words them, because the sentence is stored as the reason a cover was not found; none can carry a header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum HttpError {
     #[error("The operation was aborted due to timeout")]

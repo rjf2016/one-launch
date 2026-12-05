@@ -36,7 +36,7 @@ use crate::log::Log;
 // The client was seen closed a moment ago. Only `seen_closed` makes one.
 struct Closed(());
 
-// The client was seen closed, and the sign-in the file held was then read and handed to the store for the account it belongs to, because the client replaces the token at every start and an older copy must never be the one that is kept. It shows that the store was asked, not that it kept the copy: a store that fails does not stop the write, as in the Electron app. It carries the fingerprint of the file's text as that read found it, also when there was nothing to store, so that the last look can tell whether the file is still the one the store was asked about. Only `save_what_the_file_holds` makes one.
+// The client was seen closed, and the sign-in the file held was then read and handed to the store for the account it belongs to, because the client replaces the token at every start and an older copy must never be the one that is kept. It shows that the store was asked, not that it kept the copy: a store that fails does not stop the write. It carries the fingerprint of the file's text as that read found it, also when there was nothing to store, so that the last look can tell whether the file is still the one the store was asked about. Only `save_what_the_file_holds` makes one.
 pub(super) struct Saved {
     // None when there was no file, or it could not be read: no file the last look finds then matches.
     looked_at: Option<String>,

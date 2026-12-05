@@ -5,7 +5,7 @@ use crate::{Secret, Vault, VaultError};
 
 const MASK: u8 = 0x5a;
 
-// The stand-in the fixtures under oracle/ were written with. It protects nothing: the app never stores a value through it.
+// The stand-in the test fixtures were written with. It protects nothing: the app never stores a value through it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FakeVault;
 

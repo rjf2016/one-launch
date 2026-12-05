@@ -24,7 +24,7 @@ pub(crate) fn seal(
     Ok(std::mem::take(&mut *blob))
 }
 
-// A value too short for the prefix, the nonce and the tag is damaged, the empty one included: the Electron app ends or reads an empty text there.
+// A value too short for the prefix, the nonce and the tag is damaged, the empty one included.
 pub(crate) fn open(cipher: &Aes256Gcm, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultError> {
     if blob.len() < START + TAG_BYTES || !blob.starts_with(PREFIX) {
         return Err(VaultError::Unreadable);

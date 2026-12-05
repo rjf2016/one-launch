@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Runs a replay script of oracle/l2 against the backend on fake launchers and says what the app did, in the shape of an expectation: the job and platform events in order, and what was left on disk and in the fake registry.
+// Runs a replay script of testdata/l2 against the backend on fake launchers and says what the app did, in the shape of an expectation: the job and platform events in order, and what was left on disk and in the fake registry.
 
 pub mod check;
 mod state;

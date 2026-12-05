@@ -42,7 +42,7 @@ try {
     Write-Pass 'A' "the installed app started without arguments opens the data folder $($OL.DataDir)"
     $null = Wait-Until -What "$kept to exist" -Seconds 60 -Condition { Test-Path -LiteralPath $kept -PathType Container }
     $copies = @(Get-ChildItem -LiteralPath $kept -Force)
-    Assert-True 'X-04' 'backups\takeover exists and is empty (there was no copy before this one)' ($copies.Count -eq 0) "it holds: $(($copies | ForEach-Object Name) -join ', ')"
+    Assert-True 'takeover-copy' 'backups\takeover exists and is empty (there was no copy before this one)' ($copies.Count -eq 0) "it holds: $(($copies | ForEach-Object Name) -join ', ')"
     $painted = Wait-Until -What 'a copy of the database under backups\db' -Seconds 60 -Quiet -Condition {
         @(Get-ChildItem -LiteralPath (Join-Path $OL.DataDir 'backups\db') -File -ErrorAction SilentlyContinue).Count -gt 0
     }

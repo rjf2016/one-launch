@@ -10,7 +10,7 @@ use ol_api::log::{LogOptions, Logger};
 use ol_model::LibrarySort;
 use ol_platform_api::{DataProtector, ProtectError, Zeroizing};
 use ol_store::{SCHEMA_VERSION, Store, database_path};
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::{OsCryptVault, local_state_path};
 use time::macros::datetime;
 
@@ -45,7 +45,7 @@ fn names(folder: &Path) -> Vec<String> {
 }
 
 fn fixture() -> Scratch {
-    Scratch::with_copy_of("api-takeover", &oracle("fixtures/data-folder"))
+    Scratch::with_copy_of("api-takeover", &testdata("fixtures/data-folder"))
 }
 
 fn logged(data_dir: &Path, start: impl FnOnce(&Logger)) -> String {
@@ -89,7 +89,7 @@ fn an_electron_folder_keeps_its_database_and_its_key_as_they_were_before_the_sta
 #[test]
 fn a_database_the_start_migrates_is_kept_as_it_was() {
     let scratch = Scratch::new("api-takeover");
-    let oldest = fs::read(oracle("fixtures/db/onelaunch-v1-oldest.db")).unwrap();
+    let oldest = fs::read(testdata("fixtures/db/onelaunch-v1-oldest.db")).unwrap();
     fs::write(database_path(scratch.path()), &oldest).unwrap();
 
     let backend = Backend::start(scratch.path().to_path_buf(), VERSION);
@@ -111,8 +111,8 @@ fn a_start_on_this_pc_keeps_the_database_before_it_makes_the_key() {
     let database = fs::read(database_path(&data_dir)).unwrap();
     let launchers_dir = scratch.join("launchers");
     ol_sim::lay_down(
-        &oracle("fixtures/dev-only/fake-launchers/all-four"),
-        &oracle("fixtures/launchers"),
+        &testdata("fixtures/dev-only/fake-launchers/all-four"),
+        &testdata("fixtures/launchers"),
         &launchers_dir,
     )
     .unwrap();

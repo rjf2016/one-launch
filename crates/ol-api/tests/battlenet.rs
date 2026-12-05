@@ -18,7 +18,7 @@ use ol_model::{JobState, JobStep, JobStepStatus, LaunchJob, LauncherId, SwitchPl
 use ol_platform_fake::RegistryValue;
 use ol_sim::FakeLaunchers;
 use ol_testkit::vectors::sha256_hex;
-use ol_testkit::{Scratch, oracle, snapshot};
+use ol_testkit::{Scratch, snapshot, testdata};
 use ol_vault::FakeVault;
 use serde_json::{Value, json};
 use time::macros::datetime;
@@ -158,7 +158,7 @@ impl Fakes {
 }
 
 fn scenario() -> Value {
-    let file = oracle(SCENARIO).join("scenario.json");
+    let file = testdata(SCENARIO).join("scenario.json");
     serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
 }
 
@@ -199,7 +199,7 @@ fn account_id_of(login: &str) -> String {
 }
 
 fn fixture_config() -> Vec<u8> {
-    fs::read(oracle("fixtures/launchers/battlenet/Battle.net.config")).unwrap()
+    fs::read(testdata("fixtures/launchers/battlenet/Battle.net.config")).unwrap()
 }
 
 // The logins of the fixture's SavedAccountNames, read off its line here and not by the code under test.
@@ -218,8 +218,8 @@ fn fakes(knobs: Option<&Value>) -> Fakes {
     let scratch = Scratch::new("api-battlenet");
     let launchers_dir = scratch.join("launchers");
     ol_sim::lay_down(
-        &oracle(SCENARIO),
-        &oracle("fixtures/launchers"),
+        &testdata(SCENARIO),
+        &testdata("fixtures/launchers"),
         &launchers_dir,
     )
     .unwrap();
@@ -387,7 +387,7 @@ fn detail(job: &LaunchJob, id: &str) -> String {
 fn a_scan_finds_battlenets_game_and_the_client_lists_its_saved_logins() {
     let fakes = fakes(None);
     let recorded: Value = serde_json::from_str(
-        &fs::read_to_string(oracle("l2/expected/play-battlenet.json")).unwrap(),
+        &fs::read_to_string(testdata("l2/expected/play-battlenet.json")).unwrap(),
     )
     .unwrap();
     let recorded = recorded["final"]["db"]["tables"]["games"]
@@ -637,6 +637,51 @@ fn a_running_client_is_closed_by_its_window_once_the_user_has_said_yes() {
 }
 
 #[test]
+fn a_process_list_that_cannot_be_read_stops_a_switch_that_would_close_the_client_and_touches_nothing()
+ {
+    let knobs = json!({ "knobs": { "battlenet": { "runningAs": account_id_of(MAIN) } } });
+    let fakes = fakes(Some(&knobs));
+    let (alt, game) = (fakes.account(ALT), fakes.game());
+    let folder = game.install_path.clone().expect("the scan found the game");
+    fakes
+        .fake
+        .processes
+        .add_to_table("Game.exe", &format!("{folder}\\Game.exe"));
+    let (tokens, config) = (fakes.tokens(), fs::read(fakes.config_file()).unwrap());
+
+    fakes.fake.processes.fail_listings(true);
+    let refused = block_on(fakes.backend.launch_preflight(&alt.id, Some(&game.id)))
+        .err()
+        .expect("a refusal");
+    assert_eq!(
+        (refused.code, refused.message.as_str()),
+        (
+            "ADAPTER_FAILED",
+            "Battle.net: The process list could not be read (access denied)"
+        )
+    );
+    let unconfirmed = fakes.play_with(ALT, false).err().expect("a refusal");
+    assert_eq!(
+        (unconfirmed.code, unconfirmed.message),
+        (refused.code, refused.message)
+    );
+    assert!(asked_of_the_machine(&fakes).is_empty());
+    assert!(fakes.tokens() == tokens);
+    assert!(fs::read(fakes.config_file()).unwrap() == config);
+
+    fakes.fake.processes.fail_listings(false);
+    let preflight = block_on(fakes.backend.launch_preflight(&alt.id, Some(&game.id))).unwrap();
+    assert_eq!(
+        preflight.close_message,
+        Some(format!(
+            "Battle.net is running {}. Switching closes Battle.net; the game keeps running.",
+            game.name
+        ))
+    );
+    fakes.backend.shut_down();
+}
+
+#[test]
 fn a_client_that_runs_as_the_account_is_left_alone_and_the_game_starts_at_once() {
     let knobs = json!({ "knobs": { "battlenet": { "runningAs": account_id_of(MAIN) } } });
     let fakes = fakes(Some(&knobs));
@@ -866,7 +911,7 @@ fn a_switch_the_last_run_did_not_finish_is_offered_and_put_back() {
 
     // What a crash during the sign-in leaves: the journal of the fixtures, naming this run's launcher, account and snapshot.
     let mut journal: Value = serde_json::from_str(
-        &fs::read_to_string(oracle("fixtures/journal/switch-signing-in.json")).unwrap(),
+        &fs::read_to_string(testdata("fixtures/journal/switch-signing-in.json")).unwrap(),
     )
     .unwrap();
     journal["launcher"] = "battlenet".into();

@@ -15,7 +15,7 @@ pub enum VdfValue {
     Block(VdfObject),
 }
 
-// Keys come back in the order the Electron app sees them: whole numbers below 2^32 - 1 first, ascending, then the others as first written. A key written twice keeps its first place and its last value.
+// Keys in JavaScript's object order: whole numbers below 2^32 - 1 first, ascending, then the others as first written; a key written twice keeps its first place and its last value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VdfObject {
     indexed: BTreeMap<u32, VdfValue>,
@@ -112,7 +112,7 @@ impl VdfObject {
         }
     }
 
-    // A whole number no larger than 2^53 - 1 either way, which is what the Electron app can hold exactly.
+    // A whole number no larger than 2^53 - 1 either way, which a JavaScript number holds exactly.
     pub fn int(&self, key: &str) -> Option<i64> {
         let text = js::trim(self.string(key)?);
         let (negative, digits) = match text.strip_prefix('-') {
@@ -165,7 +165,7 @@ fn tokenize(text: &str) -> Result<Vec<Token>, VdfParseError> {
             line += 1;
             i += 1;
         } else if js::is_whitespace(ch) {
-            // The Electron app skips a space, a tab, a carriage return and a byte order mark here, and never gets past any other blank character.
+            // Only a space, a tab, a carriage return and a byte order mark are skipped here, never any other blank character.
             i += 1;
         } else if ch == '/' && chars.get(i + 1) == Some(&'/') {
             while i < n && chars[i] != '\n' {

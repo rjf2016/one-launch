@@ -286,9 +286,8 @@ mod tests {
     use super::*;
     use crate::workspace;
 
-    fn oracle() -> Value {
-        serde_json::from_str(&workspace::read("oracle/takeover/nsis/defines.json").unwrap())
-            .unwrap()
+    fn upstream_defines() -> Value {
+        serde_json::from_str(&workspace::read("installer/upstream/defines.json").unwrap()).unwrap()
     }
 
     fn placeholder_build() -> Build {
@@ -327,10 +326,10 @@ mod tests {
     }
 
     #[test]
-    fn the_defines_follow_the_oracle_in_name_order_and_value() {
-        let oracle = oracle();
+    fn the_defines_follow_upstream_in_name_order_and_value() {
+        let upstream = upstream_defines();
         let generated = defines(&placeholder_build(), Pass::Installer);
-        let expected = oracle["defines"].as_array().unwrap();
+        let expected = upstream["defines"].as_array().unwrap();
         assert_eq!(generated.len(), expected.len());
         for ((name, value), want) in generated.iter().zip(expected) {
             assert_eq!(name, want["name"].as_str().unwrap());
@@ -350,7 +349,7 @@ mod tests {
             version: "1.0.0-beta.4".to_owned(),
             project: "D:\\a\\repo".to_owned(),
             dist: "D:\\a\\repo\\target\\installer\\out".to_owned(),
-            icon: "D:\\a\\repo\\oracle\\assets\\icons\\app.ico".to_owned(),
+            icon: "D:\\a\\repo\\assets\\icons\\app.ico".to_owned(),
             archive_sha512_hex: "AB01".to_owned(),
             unpacked_bytes: 10 * 1024 * 1024 + 1,
         };
@@ -395,13 +394,13 @@ mod tests {
     }
 
     #[test]
-    fn the_makensis_arguments_are_the_oracles() {
+    fn the_makensis_arguments_are_upstreams() {
         let build = placeholder_build();
         let args = makensis_args(
             &defines(&build, Pass::Installer),
             &commands(&build).unwrap(),
         );
-        let expected: Vec<String> = oracle()["makensisArgs"]["args"]
+        let expected: Vec<String> = upstream_defines()["makensisArgs"]["args"]
             .as_array()
             .unwrap()
             .iter()
@@ -417,10 +416,10 @@ mod tests {
     }
 
     #[test]
-    fn the_commands_are_the_oracles() {
-        let oracle = oracle();
+    fn the_commands_are_upstreams() {
+        let upstream = upstream_defines();
         let commands = commands(&placeholder_build()).unwrap();
-        let want = &oracle["commands"];
+        let want = &upstream["commands"];
         assert_eq!(
             commands[0],
             (
@@ -442,7 +441,7 @@ mod tests {
     }
 
     #[test]
-    fn the_flag_names_are_the_oracles() {
+    fn the_flag_names_are_upstreams() {
         let names: Vec<String> = FLAGS.iter().map(|flag| flag_variable(flag)).collect();
         assert_eq!(
             names,
@@ -456,13 +455,13 @@ mod tests {
                 "isForCurrentUser"
             ]
         );
-        let oracle: Vec<String> = oracle()["flags"]["names"]
+        let upstream: Vec<String> = upstream_defines()["flags"]["names"]
             .as_array()
             .unwrap()
             .iter()
             .map(|name| name.as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(oracle, FLAGS);
+        assert_eq!(upstream, FLAGS);
     }
 
     #[test]

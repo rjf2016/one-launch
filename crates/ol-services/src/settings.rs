@@ -1,4 +1,4 @@
-// A change of a setting as the Electron app's settings:set makes it: the rule of the key first, then the row, stored as the plain text the Electron app stores.
+// A change of a setting: the rule of the key first, then the row, stored as plain text, as earlier versions stored it.
 
 use ol_model::{SettingKey, SettingRefusal, check_setting};
 use ol_store::{Store, StoreError};
@@ -24,7 +24,7 @@ impl SettingError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Changed {
     pub key: SettingKey,
-    // Automatic artwork was turned on from a stored `false`, which the Electron app answers by queueing every missing cover. Turned on from nothing stored, it queues nothing.
+    // Turned on from a stored `false`, automatic artwork queues every missing cover; turned on from nothing stored, it queues nothing.
     pub turns_artwork_on: bool,
 }
 

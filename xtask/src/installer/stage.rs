@@ -5,9 +5,9 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 pub const TEMPLATES: &str = "installer/nsis";
-pub const ORACLE_TEMPLATES: &str = "oracle/takeover/nsis/templates";
+pub const UPSTREAM_TEMPLATES: &str = "installer/upstream/templates";
 pub const INCLUDE: &str = "installer/installer.nsh";
-pub const ORACLE_INCLUDE: &str = "oracle/takeover/nsis/build/installer.nsh";
+pub const UPSTREAM_INCLUDE: &str = "installer/upstream/installer.nsh";
 // All preInit may hold: the installer leaves the folder it was started in, which may be the old install folder that the old uninstaller is about to remove.
 const PRE_INIT: &str = "SetOutPath $TEMP";
 const FORBIDDEN: [&str; 9] = [
@@ -48,29 +48,29 @@ fn walk(dir: &Path, prefix: &str, files: &mut BTreeMap<String, Vec<u8>>) -> Resu
 
 pub fn tree_differences(
     copy: &BTreeMap<String, Vec<u8>>,
-    oracle: &BTreeMap<String, Vec<u8>>,
+    upstream: &BTreeMap<String, Vec<u8>>,
 ) -> Vec<String> {
     let mut problems = Vec::new();
-    for (path, bytes) in oracle {
+    for (path, bytes) in upstream {
         match copy.get(path) {
-            None => problems.push(format!("{path}: in the oracle, not in the copy")),
+            None => problems.push(format!("{path}: in upstream, not in the copy")),
             Some(found) if found != bytes => {
-                problems.push(format!("{path}: differs from the oracle"))
+                problems.push(format!("{path}: differs from upstream"))
             }
             Some(_) => {}
         }
     }
     for path in copy.keys() {
-        if !oracle.contains_key(path) {
-            problems.push(format!("{path}: in the copy, not in the oracle"));
+        if !upstream.contains_key(path) {
+            problems.push(format!("{path}: in the copy, not in upstream"));
         }
     }
     problems
 }
 
-pub fn include_problems(include: &[u8], oracle: &[u8]) -> Vec<String> {
-    let Some(added) = include.strip_prefix(oracle) else {
-        return vec!["it does not begin with the Electron app's installer.nsh".to_owned()];
+pub fn include_problems(include: &[u8], upstream: &[u8]) -> Vec<String> {
+    let Some(added) = include.strip_prefix(upstream) else {
+        return vec!["it does not begin with the upstream installer.nsh".to_owned()];
     };
     let added = String::from_utf8_lossy(added);
     let mut problems = Vec::new();
@@ -216,36 +216,36 @@ mod tests {
     }
 
     #[test]
-    fn the_templates_are_the_oracles_byte_for_byte() {
+    fn the_templates_are_upstreams_byte_for_byte() {
         let root = workspace::root();
         let copy = tree(&root.join(TEMPLATES)).unwrap();
-        let oracle = tree(&root.join(ORACLE_TEMPLATES)).unwrap();
-        assert_eq!(tree_differences(&copy, &oracle), Vec::<String>::new());
+        let upstream = tree(&root.join(UPSTREAM_TEMPLATES)).unwrap();
+        assert_eq!(tree_differences(&copy, &upstream), Vec::<String>::new());
         assert_eq!(copy.len(), 23);
         assert!(!copy.contains_key("include/StdUtils.nsh"));
     }
 
     #[test]
     fn a_changed_a_missing_and_an_extra_template_each_fail() {
-        let oracle = map(&[("a.nsh", b"x"), ("include/b.nsh", b"y")]);
+        let upstream = map(&[("a.nsh", b"x"), ("include/b.nsh", b"y")]);
         let copy = map(&[("a.nsh", b"z"), ("c.nsh", b"w")]);
         assert_eq!(
-            tree_differences(&copy, &oracle),
+            tree_differences(&copy, &upstream),
             [
-                "a.nsh: differs from the oracle",
-                "include/b.nsh: in the oracle, not in the copy",
-                "c.nsh: in the copy, not in the oracle",
+                "a.nsh: differs from upstream",
+                "include/b.nsh: in upstream, not in the copy",
+                "c.nsh: in the copy, not in upstream",
             ]
         );
     }
 
     #[test]
-    fn installer_nsh_is_the_electron_one_then_the_check_and_the_way_out_of_the_old_folder() {
+    fn installer_nsh_is_the_upstream_one_then_the_check_and_the_way_out_of_the_old_folder() {
         let root = workspace::root();
         let include = fs::read(root.join(INCLUDE)).unwrap();
-        let oracle = fs::read(root.join(ORACLE_INCLUDE)).unwrap();
-        assert_eq!(include_problems(&include, &oracle), Vec::<String>::new());
-        let added = String::from_utf8_lossy(&include[oracle.len()..]).into_owned();
+        let upstream = fs::read(root.join(UPSTREAM_INCLUDE)).unwrap();
+        assert_eq!(include_problems(&include, &upstream), Vec::<String>::new());
+        let added = String::from_utf8_lossy(&include[upstream.len()..]).into_owned();
         assert!(added.contains("!macro preInit\n  SetOutPath $TEMP\n!macroend\n"));
         assert!(added.contains("!define OL_QUIT_ASKED 0x8003\n"));
         assert!(added.contains("PostMessageW(i R1, i ${OL_QUIT_ASKED}, i 0, i 0)"));
@@ -263,15 +263,18 @@ mod tests {
 
     #[test]
     fn an_include_that_strays_is_caught() {
-        let oracle = b"!macro customInit\n!macroend\n".as_slice();
-        let with = |added: &str| [oracle, added.as_bytes()].concat();
-        assert!(!include_problems(b"!macro other\n", oracle).is_empty());
-        assert!(!include_problems(&with(""), oracle).is_empty());
+        let upstream = b"!macro customInit\n!macroend\n".as_slice();
+        let with = |added: &str| [upstream, added.as_bytes()].concat();
+        assert!(!include_problems(b"!macro other\n", upstream).is_empty());
+        assert!(!include_problems(&with(""), upstream).is_empty());
         let good = "!macro customCheckAppRunning\n  Sleep 1\n!macroend\n";
-        assert_eq!(include_problems(&with(good), oracle), Vec::<String>::new());
+        assert_eq!(
+            include_problems(&with(good), upstream),
+            Vec::<String>::new()
+        );
         let leaving = "!macro preInit\n  SetOutPath $TEMP\n!macroend\n";
         assert_eq!(
-            include_problems(&with(&format!("{leaving}{good}")), oracle),
+            include_problems(&with(&format!("{leaving}{good}")), upstream),
             Vec::<String>::new()
         );
         for bad in [
@@ -281,7 +284,7 @@ mod tests {
             format!("Function preInit\n  SetOutPath $TEMP\nFunctionEnd\n{good}"),
             leaving.to_owned(),
         ] {
-            assert!(!include_problems(&with(&bad), oracle).is_empty(), "{bad}");
+            assert!(!include_problems(&with(&bad), upstream).is_empty(), "{bad}");
         }
         for bad in [
             "!macro customCheckAppRunning\n  nsExec::Exec `x`\n!macroend\n",
@@ -293,7 +296,7 @@ mod tests {
             "!define OTHER 1\n!macro customCheckAppRunning\n!macroend\n",
             "!macro customCheckAppRunning\n!macroend\n!macro customCheckAppRunning\n!macroend\n",
         ] {
-            assert!(!include_problems(&with(bad), oracle).is_empty(), "{bad}");
+            assert!(!include_problems(&with(bad), upstream).is_empty(), "{bad}");
         }
     }
 

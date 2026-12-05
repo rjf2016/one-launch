@@ -122,10 +122,10 @@ try {
             @(Get-ChildItem -LiteralPath $kept -Filter '*.partial' -Force).Count -eq 0
     }
     Write-Note "backups\takeover holds: $((Get-FolderListing $kept) -join ', ')"
-    Assert-True 'X-04' 'backups\takeover\onelaunch.db holds what the Electron app left (the same SHA-256)' ((Get-Sha256 (Join-Path $kept 'onelaunch.db')) -ceq $before.Database) 'its SHA-256 differs'
-    Assert-True 'X-04' 'backups\takeover\Local State holds what the Electron app left (the same SHA-256)' ((Get-Sha256 (Join-Path $kept 'Local State')) -ceq $before.LocalState) 'its SHA-256 differs'
+    Assert-True 'takeover-copy' 'backups\takeover\onelaunch.db holds what the Electron app left (the same SHA-256)' ((Get-Sha256 (Join-Path $kept 'onelaunch.db')) -ceq $before.Database) 'its SHA-256 differs'
+    Assert-True 'takeover-copy' 'backups\takeover\Local State holds what the Electron app left (the same SHA-256)' ((Get-Sha256 (Join-Path $kept 'Local State')) -ceq $before.LocalState) 'its SHA-256 differs'
     if ($before.Wal) {
-        Assert-True 'X-04' 'backups\takeover\onelaunch.db-wal holds the journal the Electron app left (the same SHA-256)' ((Get-Sha256 (Join-Path $kept 'onelaunch.db-wal')) -ceq $before.Wal) 'missing, or its SHA-256 differs'
+        Assert-True 'takeover-copy' 'backups\takeover\onelaunch.db-wal holds the journal the Electron app left (the same SHA-256)' ((Get-Sha256 (Join-Path $kept 'onelaunch.db-wal')) -ceq $before.Wal) 'missing, or its SHA-256 differs'
     }
 
     Start-Sleep -Seconds 10

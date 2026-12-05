@@ -236,7 +236,7 @@ impl<'a> BackupService<'a> {
         &self.root
     }
 
-    // A small secret for a snapshot's meta, such as a registry value that signs someone in: the vault's ciphertext of it in base64, as the Electron app keeps it.
+    // A small secret for a snapshot's meta, such as a registry value that signs someone in: the vault's ciphertext of it in base64, as earlier versions stored it.
     pub fn seal(&self, secret: &Secret) -> Result<String, BackupError> {
         Ok(STANDARD.encode(self.vault.encrypt(secret)?.into_bytes()))
     }
@@ -319,7 +319,7 @@ impl<'a> BackupService<'a> {
                 // The file as it is can be a sign-in, so what was read is wiped once its copy is made.
                 let bytes = Zeroizing::new(self.files.read(file.source)?);
                 entry.encrypted = file.sensitive;
-                // A copy that holds a sign-in is the vault's ciphertext of the file in base64, as the Electron app stores it.
+                // A copy that holds a sign-in is the vault's ciphertext of the file in base64, as earlier versions stored it.
                 let kept = if file.sensitive {
                     let sealed = self.vault.encrypt(&Secret::new(STANDARD.encode(&*bytes)))?;
                     sealed.into_bytes()

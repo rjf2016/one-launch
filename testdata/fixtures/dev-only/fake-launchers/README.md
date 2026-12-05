@@ -1,0 +1,7 @@
+# Fake-launcher scenarios
+
+Each folder is a `scenario.json` the fake launchers run: `all-four` (all four launchers installed, with accounts and saved sign-ins), `none` (a PC with no launcher) and `unowned` (a sign-in no account owns). The format of `scenario.json` and of a `knobs.json` beside it, the knobs, the default timings and how a scenario is laid down are in `docs/fake-launchers.md`.
+
+- A scenario is always laid down in a scratch folder first (`ol_sim::lay_down`, with `testdata/fixtures/launchers` as the fixtures folder), so a run never modifies these files. The app does it with `--fake-scenario` and `--fake-fixtures`; the replay scripts of `testdata/l2` and the `ol-api` and `ol-sim` tests do it themselves.
+- Everything is a placeholder: logins under `example.com` (Steam: `user_<n>`, Riot: `riot_<name>`), the fixtures' ids, made-up blobs. Never a real login, id, or token. A Riot session is seeded from a `refreshToken` alone; the simulated client builds the whole session file around it and the account id. The Riot install (metadata, `.ok` markers, `RiotClientInstalls.json`) is laid down by the simulator at start, so a tree carries only the exe, the session file, the settings, and a run log.
+- Variants (an expired session, an elevated launcher, a launcher started by something else) are `knobs.json` overrides, such as a replay script's `knobs`, not folders. Add a folder only when the seed or the file tree differs.

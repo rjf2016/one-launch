@@ -108,7 +108,7 @@ enum Run {
     },
 }
 
-// The Electron app's `UpdateService` as a machine with no thread, timer or network of its own: each event is a call, and what has to happen outside comes back as effects.
+// The update service as a machine with no thread, timer or network of its own: each event is a call, and what has to happen outside comes back as effects.
 pub struct Updates {
     version: Version,
     keys: Vec<(String, String)>,
@@ -247,7 +247,7 @@ impl Updates {
                 };
                 self.log.info("update check: up to date", ());
             }
-            // A background check already on its way when automatic updates went off still completes, and downloads nothing (triage S12.2-11).
+            // A background check already on its way when automatic updates went off still completes, and downloads nothing.
             Ok(Checked::Newer { .. }) if origin == Origin::Background && !self.auto => {
                 self.status = UpdateStatus::Idle;
             }
@@ -465,7 +465,7 @@ impl Updates {
         effects.push(UpdateEffect::Check);
     }
 
-    // As the `finally` of the Electron timer's run: a background run arms the next check when it ends, whatever its outcome.
+    // A background run arms the next check when it ends, whatever its outcome.
     fn ended(&mut self, effects: &mut Vec<UpdateEffect>) {
         if std::mem::take(&mut self.rearm) {
             self.schedule(CHECK_EVERY, effects);

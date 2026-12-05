@@ -351,12 +351,12 @@ impl Recovery {
 }
 #[cfg(test)]
 mod tests {
-    use ol_testkit::{Scratch, oracle};
+    use ol_testkit::{Scratch, testdata};
 
     use super::*;
 
     fn fixture(name: &str) -> String {
-        fs::read_to_string(oracle(&format!("fixtures/journal/{name}"))).unwrap()
+        fs::read_to_string(testdata(&format!("fixtures/journal/{name}"))).unwrap()
     }
 
     #[test]

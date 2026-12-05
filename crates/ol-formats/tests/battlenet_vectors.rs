@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Every case of oracle/l1/battlenet, run against the port. A case is left out only for a reason named here, and the test says which cases it left out.
+// Every recorded case of Battle.net, run against the parser; a case is left out only for a reason named here.
 
 use std::collections::HashMap;
 use std::fs;
@@ -25,7 +25,7 @@ use ol_formats::battlenet::session::{
 };
 use ol_formats::epic::ini::Eol;
 use ol_formats::js_json::{self, JsObject, JsString, JsValue, JsonError, MAX_DEPTH};
-use ol_testkit::oracle;
+use ol_testkit::testdata;
 use ol_testkit::vectors::{Answer, Case, UNPAIRED, bytes, plain, run, text};
 use serde_json::{Map, Value, json};
 
@@ -43,7 +43,7 @@ const V8_WORDING: &str =
     "refused by both; the reason is the JavaScript engine's wording of a JSON error";
 const TOO_DEEP: &str = "nested deeper than the 128 levels the JSON reader takes";
 const PROTOTYPE_MEMBER: &str =
-    "a name of JavaScript's Object.prototype, which the Electron app's table answers by accident";
+    "a name of JavaScript's Object.prototype, which the recorded table answers by accident";
 const OBJECT_PROTOTYPE: [&str; 12] = [
     "__proto__",
     "constructor",
@@ -97,7 +97,7 @@ fn layout_from(value: &Value) -> Option<ConfigLayout> {
 
 // The first argument of every case as it is written in the file. The recordings' own reader may round a long number to a neighbouring double, and a document's numbers have to be the ones recorded.
 fn first_arguments(file: &str) -> HashMap<String, JsValue> {
-    let recorded = fs::read_to_string(oracle(file)).unwrap();
+    let recorded = fs::read_to_string(testdata(file)).unwrap();
     let root = js_json::parse(&recorded).unwrap_or_else(|error| panic!("{file}: {error}"));
     let cases = root
         .as_object()
